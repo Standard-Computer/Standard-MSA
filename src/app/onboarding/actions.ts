@@ -8,7 +8,7 @@ import {
   normalizeIdentityInput,
   validateIdentityInput,
   type IdentityFieldErrors,
-  type MspIdentityInput,
+  type PostedIdentityInput,
 } from "@/lib/identity/fields";
 import { saveIdentity, skipOnboarding } from "@/lib/identity/identity";
 import type { IdentityChange } from "@/lib/identity/diff";
@@ -34,8 +34,12 @@ export type SaveIdentityResult =
       websiteWarning?: string;
     };
 
+// `PostedIdentityInput`, not `MspIdentityInput`: this is a POST endpoint, so
+// the shape is whatever the browser sent — and mid-deploy that is the
+// previous bundle's shape, missing every field this release added.
+// `normalizeIdentityInput` completes it; see its comment (SHA-5805).
 export async function saveIdentityAction(
-  input: MspIdentityInput,
+  input: PostedIdentityInput,
   options: { acceptUnreachableWebsite?: boolean } = {},
 ): Promise<SaveIdentityResult> {
   await requireOperator("/onboarding");

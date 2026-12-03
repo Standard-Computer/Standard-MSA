@@ -175,6 +175,30 @@ function normalizeOrigin(value: string | null | undefined): string | null {
 }
 
 /**
+ * The operator's DECLARED public base, validated — and nothing else. No
+ * header, no Request, no ambient request scope reaches this answer.
+ *
+ * For the caller whose output is HASHED: a send document's markdown is
+ * hashed and frozen into acceptance evidence (src/lib/sends/evidence.ts),
+ * and `originFromHeaders` above deliberately prefers `x-forwarded-host` to
+ * this value — right for a page a reader reached on their own hostname,
+ * wrong for a document whose hash has to be reproducible from a re-render.
+ * One send read on two hostnames would otherwise be two documents with two
+ * hashes (SHA-5805 review).
+ *
+ * The validation is not duplicated either: the same `normalizeOrigin` the
+ * header path uses, so an `APP_BASE_URL` of `https://0.0.0.0:8080` is still
+ * a wildcard bind rather than an address a reader can follow, and still
+ * yields null. Null is the labelled blank — pdfDocument.ts's rule that a
+ * dead citation is worse than none holds here exactly as it does there.
+ *
+ * Takes the value rather than reading `process.env` so it stays pure.
+ */
+export function configuredOrigin(configuredBaseUrl: string | null | undefined): string | null {
+  return normalizeOrigin(configuredBaseUrl);
+}
+
+/**
  * The public origin for a route handler's Request.
  *
  * Thin wrapper: the decision is in `originFromHeaders`, this only supplies

@@ -161,6 +161,35 @@ test("each new field is trimmed at the boundary like every other", () => {
   assert.equal(n.legalUrl, "https://example.com/legal");
 });
 
+test("a submission missing the fields this release added still returns field errors", () => {
+  // The deploy window (SHA-5805 review, note 1): a tab still running the
+  // previous bundle posts the shape it was built with, so every field added
+  // in this release is simply absent from the body of the POST. Reading
+  // `.trim()` off it threw a TypeError inside the server action, which the
+  // operator sees as a crash rather than as the field errors they can act on.
+  const previousBundle = {
+    name: "Northwind Managed IT",
+    legalName: "Northwind Managed IT LLC",
+    address: "9 Example Way, Testville, OR 97000",
+    ownerName: "Dale Example",
+    email: "alerts@northwind.test",
+    website: "https://northwind.test",
+    venueState: "Washington County",
+    venueCountry: "USA",
+    // phone, supportEmail, supportHours and legalUrl: not in that bundle.
+  };
+
+  const n = normalizeIdentityInput(previousBundle);
+  for (const field of ["phone", ...NEW_FIELDS] as const) {
+    assert.equal(n[field], "", `${field} must complete to the empty value, not throw`);
+  }
+  // Still the authoritative gate: nothing was waved through, the optional
+  // fields are simply unset, and a required field that arrived missing would
+  // come back as its own error rather than as a 500.
+  assert.deepEqual(validateIdentityInput(n), {});
+  assert.deepEqual(validateIdentityInput(normalizeIdentityInput({})).name, "MSP name is required.");
+});
+
 test("a non-empty support email must still parse as one", () => {
   assert.ok(validateIdentityInput({ ...VALID, supportEmail: "nope" }).supportEmail);
   assert.ok(validateIdentityInput({ ...VALID, supportEmail: "two@at@signs.com" }).supportEmail);

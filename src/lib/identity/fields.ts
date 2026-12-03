@@ -231,20 +231,39 @@ export function validateIdentityInput(input: MspIdentityInput): IdentityFieldErr
   return errors;
 }
 
-/** Trim every field once, at the boundary, so storage and preview agree. */
-export function normalizeIdentityInput(input: MspIdentityInput): MspIdentityInput {
+/**
+ * What a BROWSER posted, which is not the same thing as an
+ * `MspIdentityInput`: during a deploy a tab still running the previous
+ * bundle submits the shape it was built with, so every field this release
+ * adds simply is not there. Typed as partial because that is the truth of
+ * the boundary — `saveIdentityAction` is a POST endpoint, not a function
+ * call — and because the alternative is `input.supportEmail.trim()` raising
+ * a TypeError where the operator should have seen a field error (SHA-5805
+ * review, note 1; same shape `phone` carried from SHA-4708).
+ */
+export type PostedIdentityInput = Partial<MspIdentityInput>;
+
+/**
+ * Trim every field once, at the boundary, so storage and preview agree —
+ * and complete it, so a missing key reads as the empty value an optional
+ * field already means rather than throwing. Every caller validates the
+ * RESULT (`validateIdentityInput` runs on the normalized object in
+ * src/app/onboarding/actions.ts), so a required field that arrived missing
+ * still comes back as its own field error.
+ */
+export function normalizeIdentityInput(input: PostedIdentityInput): MspIdentityInput {
   return {
-    name: input.name.trim(),
-    legalName: input.legalName.trim(),
-    address: input.address.trim(),
-    ownerName: input.ownerName.trim(),
-    email: input.email.trim(),
-    phone: input.phone.trim(),
-    supportEmail: input.supportEmail.trim(),
-    supportHours: input.supportHours.trim(),
-    legalUrl: input.legalUrl.trim(),
-    website: input.website.trim(),
-    venueState: input.venueState.trim(),
-    venueCountry: input.venueCountry.trim(),
+    name: (input.name ?? "").trim(),
+    legalName: (input.legalName ?? "").trim(),
+    address: (input.address ?? "").trim(),
+    ownerName: (input.ownerName ?? "").trim(),
+    email: (input.email ?? "").trim(),
+    phone: (input.phone ?? "").trim(),
+    supportEmail: (input.supportEmail ?? "").trim(),
+    supportHours: (input.supportHours ?? "").trim(),
+    legalUrl: (input.legalUrl ?? "").trim(),
+    website: (input.website ?? "").trim(),
+    venueState: (input.venueState ?? "").trim(),
+    venueCountry: (input.venueCountry ?? "").trim(),
   };
 }
