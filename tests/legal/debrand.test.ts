@@ -566,14 +566,32 @@ test("every starter renders under a non-SC identity with the DEPLOYER's brand an
 //     be happy to see disappear.
 
 /**
- * The MSP tokens the contributed body uses, in `TOKEN_VALUES` order.
+ * The install-sourced tokens the contributed body uses.
  *
- * Enumerated rather than derived from the body, so that a transcription
- * which DROPPED a token reds here. Deriving the expectation from the same
- * string it is checking would make that edit invisible: the loop would
- * simply check one thing fewer and still pass.
+ * DERIVED FROM THE PIN, not from the body, and not duplicated as a second
+ * literal. Both of those alternatives are wrong in a specific way:
+ *
+ *   • derived from the BODY, the expectation would be read off the same
+ *     string it is checking, so a transcription that DROPPED a token would
+ *     delete its own assertion and still pass;
+ *   • held as its own literal beside `STARTER_TOKEN_PINS`, there would be
+ *     two frozen statements of one starter's token set, free to drift.
+ *
+ * `STARTER_TOKEN_PINS` is already the frozen, hand-counted inventory
+ * (SHA-5832), so it is the single source and this reads it. A function
+ * rather than a `const` because the pins are declared further down this
+ * file — a top-level derivation would evaluate before them.
  */
-const CONTRIBUTED_MSP_TOKENS = ["msp_name", "msp_legal_name", "msp_legal_url", "venue"] as const;
+function contributedMspTokens(): string[] {
+  const pin = STARTER_TOKEN_PINS.find((p) => p.slug === CONTRIBUTED_REGISTRY_ID);
+  assert.ok(pin, `${CONTRIBUTED_REGISTRY_ID}: no install-token pin to derive from`);
+  const tokens = Object.keys(pin.uses);
+  // My own non-vacuity guard, on top of SHA-5832's. Without it an empty pin
+  // would silently turn every loop below into a pass over nothing — which is
+  // exactly the failure mode that made deriving from the body unacceptable.
+  assert.ok(tokens.length > 0, "the contributed starter's pin is empty");
+  return tokens;
+}
 
 /** The contributed starter's registry entry — the subject of the arms below. */
 function contributedStarter() {
@@ -658,12 +676,13 @@ test("the contributed MSA starter renders the DEPLOYER's brand, in text and in P
 
   // THE POSITIVE HALF (GH #42): the deploying firm's own legal name, trading
   // name, legal URL and venue land where the contributor's used to be.
+  const contributedTokens = contributedMspTokens();
   assert.deepEqual(
     mspTokensUsed(starter.bodyMarkdown),
-    [...CONTRIBUTED_MSP_TOKENS],
-    "the contributed body no longer uses exactly GH #42's four MSP tokens",
+    contributedTokens,
+    "the contributed body no longer uses exactly the install tokens its pin declares",
   );
-  for (const token of CONTRIBUTED_MSP_TOKENS) {
+  for (const token of contributedTokens) {
     assert.ok(
       rendered.includes(TOKEN_VALUES[token]),
       `{{${token}}} did not render "${TOKEN_VALUES[token]}"`,
@@ -689,7 +708,7 @@ test("the contributed MSA starter renders the DEPLOYER's brand, in text and in P
   const flat = pdfText(bytes).replace(/\s+/g, " ");
   assert.ok(flat.length > 0, "no text came back out of the contributed PDF");
   assertNoPublishedLeak("contributed pdf text", flat);
-  for (const token of CONTRIBUTED_MSP_TOKENS) {
+  for (const token of contributedTokens) {
     const value = TOKEN_VALUES[token].replace(/\s+/g, " ");
     assert.ok(flat.includes(value), `pdf: {{${token}}} did not reach the file as "${value}"`);
   }
@@ -875,6 +894,25 @@ const STARTER_TOKEN_PINS: readonly StarterTokenPin[] = [
       msp_support_hours: 1,
       msp_legal_url: 4,
       venue: 1,
+    },
+  },
+  // SHA-5853 / GH #42's contributed starter, which is the case SHA-5832
+  // anticipated: "the cost of covering it here is one object literal below,
+  // with no assertion to rewrite." This is that literal, at the matching
+  // array index because the first test below pairs the two lists in order.
+  //
+  // Counted from the shipped body, not written from the brief. The four
+  // numeric defaults the starter carries (the support threshold, the
+  // insurance minimum and the two percentages) are deliberately absent: they
+  // are template DEFAULTS an operator edits, not values an install fills
+  // from its own MspIdentity row, so they are not this file's subject.
+  {
+    slug: "coastal-networks-msa",
+    uses: {
+      msp_name: 1,
+      msp_legal_name: 1,
+      msp_legal_url: 3,
+      venue: 3,
     },
   },
   {
