@@ -36,7 +36,13 @@ change: the engine is type-agnostic (principle 1), so the BAA is a second
 4. **Evidence is append-only and frozen at the moment it matters.** Sends
    snapshot the document version, consent text and expiry at send time;
    acceptance rows denormalise version + hash + rendered body; event trails
-   are append-only.
+   are append-only. A **decline** is evidence on the same terms (SHA-5823):
+   the `declined` event freezes the body as PRESENTED plus its hash into its
+   own `metaJson`, so a later template edit cannot restate what was refused,
+   and both endings download as a human-readable PDF and as JSON from
+   `/sends/[id]/evidence[/pdf]`. The send-scoped PDF builder is deliberately
+   separate from `documentVersionPdf`, which takes no send and so cannot leak
+   a recipient onto a public `/legal` download.
 5. **Email failures are data, not exceptions.** The transport returns
    `{ok} | {ok:false, error}`; callers store a skip/failure reason and the
    sweep classifies recipient-attributable (terminal) vs infra (retry).

@@ -20,8 +20,9 @@ it runs in production.
   `/legal` pages (published versions only). Every one of them renders the
   same no-known-client wording the website shows — your details filled in,
   the client and signer described generically — because a download has no
-  recipient. A per-recipient PDF is not built yet; the acceptance evidence
-  record downloads as JSON.
+  recipient. The per-recipient copy is a separate download on the send itself
+  (next bullet), which is what keeps a client's name, email and IP off every
+  public page.
 - **Authoring built in** — the `/documents` screen creates, drafts,
   previews and publishes your documents, with MSA, HIPAA BAA and website
   terms starter templates so a fresh install is never empty. **The templates are
@@ -48,7 +49,17 @@ it runs in production.
 - **Unique sends** — send a document to a client from as little as an email
   address. Each send gets its own link, frozen at the version the client
   actually read, with a full lifecycle trail: sent, opened, clicked,
-  accepted — kept as acceptance evidence.
+  accepted or declined — kept as evidence.
+- **Evidence you can hand to a lawyer** — every accepted *and* every declined
+  send downloads two ways from `/sends`: a human-readable **PDF** carrying the
+  agreement text as it was signed (or as it was presented and refused), a
+  chronological event log with times, IP, browser and approximate region, and
+  a signature block at the bottom with the typed name, email, IP, timestamp,
+  outcome and the document's SHA-256; plus the machine-readable **JSON** for a
+  system that wants to parse it. A decline is recorded with the same rigour as
+  an acceptance — the report lists it as **Declined**, with the time. Both
+  downloads are operator-only, and each one carries one customer and no
+  other.
 - **Update notices** — publish a new version, notify recipients, keep proof
   of who was told.
 - **Email, your way** — SMTP2GO, SendGrid, or plain SMTP. Configured at

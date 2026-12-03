@@ -182,6 +182,7 @@ the repo. The ones that matter:
 | `CRON_SECRET` | Long random string guarding the scheduled-job endpoints. |
 | `EMAIL_WEBHOOK_SECRET` | Long random string in your provider's webhook URL. |
 | `VISIT_IP_HASH_SALT` | Optional salt for the "hash visitor IPs" option. |
+| `MSP_TIME_ZONE` | Optional IANA zone (e.g. `America/Chicago`) for the local-time column on the evidence PDF. Unset, blank or unrecognised means UTC only — never a guess from the server's own region. Stored timestamps are always UTC. |
 | `API_RATE_LIMIT_PER_MINUTE` | Per-API-key request budget (default 120). |
 
 Secrets live in the environment only — never in the database, never in the
