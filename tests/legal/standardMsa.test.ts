@@ -263,21 +263,34 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // tests/legal/debrand.test.ts avoids the same way). They cover the
   // punctuation a drafter actually separates two merge fields with.
   //
-  // KNOWN GAP, deliberately not closed here (N2 of PR #38's review). The
-  // markdown hard break (two spaces then a newline) is absent from the list,
-  // and emphasis markers around a phrase push the real joiner out of it too
-  // — so the Client signature block, which is the client's legal name in
-  // bold, a hard break, then the client's address, is two generic phrases
-  // with nothing but that break between them, and this check stays green on
-  // it. That block is NOT the STA-9105 defect: it is a labelled signature
-  // block, where one phrase per line is how it should read. Adding the hard
-  // break to the list would therefore fail the suite on correct content, and
-  // making the rule right needs a notion of "inside a labelled block", which
-  // is a design decision rather than a one-line fix. Measured in review: a
-  // {{client_city}} planted on a hard-broken line after {{client_address}}
-  // passed THIS check and was killed twice over, by the body digest and by
-  // the send arm below.
-  const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n"];
+  // The markdown hard break (two spaces then a newline) is in the list
+  // because the plain hard-broken adjacency is the shape STA-9105 actually
+  // published, and it costs nothing on correct content. Measured at this
+  // head, three ways:
+  //
+  //   - shipped body, hard break in the list: 10/10 green. The Client
+  //     signature block is the legal name in BOLD, a hard break, then the
+  //     address, so the joiner between the two generic phrases is `**  \n`
+  //     and never the break alone. That block is not the defect anyway — it
+  //     is a labelled signature block, where one phrase per line is how it
+  //     should read.
+  //   - un-bold that block, i.e. the plain adjacency: this check REDS on
+  //     "the Client" + hard break + "the Client's address of record". With
+  //     the hard break omitted it stays green and only the body digest reds,
+  //     so the line is load-bearing, not decoration.
+  //   - {{client_city}} planted on a hard-broken line after
+  //     {{client_address}}: now caught HERE as well as by the digest. Before
+  //     the hard break went in, this check passed it.
+  //
+  // REMAINING GAP, narrower than it was: a phrase wrapped in emphasis pushes
+  // the real joiner out of the list, so the bolded form of that same
+  // adjacency is still invisible here. Reaching it means matching rendered
+  // text content rather than raw markdown, which is a design decision rather
+  // than a one-line fix; the body digest and the send arm below cover it
+  // meanwhile. (N2 of PR #38's review, as narrowed in round 2 — the earlier
+  // note here claimed adding the hard break "would fail the suite on correct
+  // content", which is false: measured, it passes 10/10.)
+  const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
     for (const b of phrases) {
