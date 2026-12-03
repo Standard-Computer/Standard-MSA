@@ -198,6 +198,13 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
   that screen and this endpoint — go through the one check, so neither skips
   it; the difference is only how the decision is expressed, a confirmation on
   one and `retirePrevious` on the other.
+- Both doors that can **send** refuse a superseded agreement as well — this
+  endpoint with the 409 above, and the `/sends/new` operator form with a
+  refusal naming the same agreement in force. Both read it through the one
+  helper, so they cannot disagree about what is current. A send already
+  created against an agreement that was later superseded stays acceptable:
+  whether publishing a new MSA revokes outstanding offers of the old one is a
+  product decision, not a consequence of this rule.
 
 ## Webhooks
 

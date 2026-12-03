@@ -73,6 +73,7 @@ let keys: typeof import("../../src/lib/api/keys");
 let authoring: typeof import("../../src/lib/legal/authoring");
 let documents: typeof import("../../src/lib/legal/documents");
 let actions: typeof import("../../src/app/documents/actions");
+let sendsActions: typeof import("../../src/app/sends/actions");
 let templates: typeof import("../../src/lib/legal/templates");
 let publishRoute: typeof import("../../src/app/api/v1/documents/[slug]/versions/[version]/publish/route");
 let legalPdfRoute: typeof import("../../src/app/legal/[slug]/pdf/route");
@@ -129,6 +130,7 @@ before(async () => {
   authoring = await import("../../src/lib/legal/authoring");
   documents = await import("../../src/lib/legal/documents");
   actions = await import("../../src/app/documents/actions");
+  sendsActions = await import("../../src/app/sends/actions");
   templates = await import("../../src/lib/legal/templates");
   publishRoute = await import(
     "../../src/app/api/v1/documents/[slug]/versions/[version]/publish/route"
@@ -533,7 +535,7 @@ test("publishing a new version of a RETIRED agreement puts it back in force, alo
   assert.ok(nowRetired?.retiredAt, "the other MSA was not retired in turn");
 });
 
-// ── The THIRD door: a superseded agreement is readable, not sendable ────────
+// ── Sending: a superseded agreement is readable, not sendable ───────────────
 //
 // Retiring exists so a client gets one answer to "what did I agree to". A
 // send is a live signature URL, so creating one against a superseded
@@ -542,6 +544,12 @@ test("publishing a new version of a RETIRED agreement puts it back in force, alo
 // the no-slug default read publishedDocuments() and so exclude retired for
 // free; the named-slug path reads publishedDocument(), which returns a
 // retired document ON PURPOSE, and is the one that has to refuse.
+//
+// `createSend()` (src/lib/sends/sends.ts) is a BARE WRITE with no
+// document-level guard, so "only an agreement in force may be sent" lives
+// entirely in its two callers — POST /api/v1/sends and the /sends/new form
+// action. An invariant enforced in half its callers is not enforced, so both
+// are driven below, each with its own non-blanket arm.
 
 /** The whole in-force MSA setup these tests share: MSA published, then superseded by Coastal. */
 async function supersededThenInForce(): Promise<{
@@ -676,6 +684,68 @@ test("POST /sends with no slug ignores a SUPERSEDED MSA rather than defaulting t
   const body = await res.json();
   assert.equal(body.document.slug, inForce.slug);
   assert.notEqual(body.document.slug, retired.slug);
+});
+
+test("the /sends/new form action refuses a SUPERSEDED version, and writes no send", async () => {
+  // The SECOND caller of createSend(). The picker never offers a retired
+  // version, but a server action is a POST endpoint on its page's path — the
+  // same reachability class as the API door above — so the id is postable.
+  const { retired, inForce } = await supersededThenInForce();
+  const before = await prisma.send.count();
+  const retiredDoc = await prisma.legalDocument.findUniqueOrThrow({
+    where: { slug: retired.slug },
+  });
+  const inForceDoc = await prisma.legalDocument.findUniqueOrThrow({
+    where: { slug: inForce.slug },
+  });
+
+  const target = await post(sendsActions.createAndSendAction, {
+    documentVersionId: String(retired.versionId),
+    email: "dana@reyesdental.test",
+  });
+
+  assert.match(target, /ok=0/, `the form action did not refuse: ${message(target)}`);
+  // Both ends named, read off the rows rather than hard-coded, so the
+  // assertion is "it names the document it refused and the one in force"
+  // rather than "it contains two particular strings".
+  assert.ok(
+    message(target).includes(retiredDoc.title),
+    `the refusal does not name what was refused: ${message(target)}`,
+  );
+  assert.ok(
+    message(target).includes(inForceDoc.title),
+    `the refusal does not name the agreement in force: ${message(target)}`,
+  );
+  assert.match(message(target), /superseded/);
+
+  // NOTHING WAS WRITTEN — the half that matters. A send row is a working
+  // signature URL whose acceptance would be a fresh agreement to a retired
+  // contract, so a refusal that still created one would be no refusal.
+  assert.equal(await prisma.send.count(), before);
+  assert.equal(await prisma.acceptanceRecord.count(), 0);
+});
+
+test("the /sends/new form action still sends the agreement IN FORCE — not blanket", async () => {
+  // The executing arm. A guard that refused every version id would pass the
+  // test above while breaking the only send path the operator screen has.
+  const { inForce } = await supersededThenInForce();
+
+  const target = await post(sendsActions.createAndSendAction, {
+    documentVersionId: String(inForce.versionId),
+    email: "dana@reyesdental.test",
+  });
+
+  // One send, against the version that is in force.
+  assert.equal(await prisma.send.count(), 1);
+  const send = await prisma.send.findFirstOrThrow();
+  assert.equal(send.documentVersionId, inForce.versionId);
+  // And it redirected to the created send's OWN page rather than back to the
+  // form, which is what separates "sent" from "refused" here: no provider is
+  // configured in this process, so delivery fails and the redirect carries
+  // ok=0 with the "the unique link is on this page" wording. The guard let
+  // the write through, which is the claim.
+  assert.equal(new URL(target, "https://msa.example.com").pathname, `/sends/${send.id}`);
+  assert.doesNotMatch(message(target), /superseded/);
 });
 
 // ── What the API can OBSERVE about retirement ───────────────────────────────
