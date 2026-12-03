@@ -435,10 +435,11 @@ test("SMTP: pasted password reaches the wire, and nothing leaks (acceptance 2)",
       SMTP_PASSWORD,
       "the AUTH exchange must carry the stored password",
     );
-    // And resolution reports the stored source, not the environment.
+    // And resolution used the STORED value, not the environment — which is
+    // asserted by value, since the env var is unset in this file entirely.
     const state = await config.getEmailConfig();
     assert.ok(state.configured);
-    assert.equal(state.config.secretSources.smtpPassword, "stored");
+    assert.equal(state.config.secrets.smtpPassword, SMTP_PASSWORD);
 
     // (4) No leak anywhere a browser or an operator can read.
     const screen = await renderedScreen({ ok: "1", msg: "Email settings saved." });
@@ -524,7 +525,7 @@ test("SMTP2GO: pasted key reaches the provider as its own header (acceptance 1)"
     assert.ok(!request.body.includes(SMTP2GO_KEY), "and it is not duplicated into the body");
 
     const state = await config.getEmailConfig();
-    assert.ok(state.configured && state.config.secretSources.smtp2goApiKey === "stored");
+    assert.ok(state.configured && state.config.secrets.smtp2goApiKey === SMTP2GO_KEY);
     const screen = await renderedScreen();
     assert.ok(!screen.includes(SMTP2GO_KEY));
     assert.match(screen, /••••1111/);

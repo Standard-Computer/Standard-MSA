@@ -25,12 +25,7 @@
 // a unit test.
 
 import { prisma } from "@/lib/db";
-import type {
-  EmailConfigState,
-  ResolvedEmailConfig,
-  SecretSource,
-  StoredEmailSecrets,
-} from "./types";
+import type { EmailConfigState, ResolvedEmailConfig, StoredEmailSecrets } from "./types";
 import { getProvider, providerSlugs } from "./registry";
 import { isCredentialSlug, readStoredSecrets } from "./credentials";
 
@@ -39,16 +34,17 @@ type Env = Record<string, string | undefined>;
 /**
  * One credential's resolution: stored first, env second.
  *
- * Returns the source alongside the value so `secretSources` can never drift
- * out of step with `secrets` — they are produced by the same call.
+ * The inversion the header describes, in one place, so the three credentials
+ * cannot disagree about it. Settings → Email reports which source is live
+ * from presence (describeCredentialPresence() in ./redact.ts) rather than
+ * from a field on the resolved config, because it must say so for all three
+ * providers including when resolution is unconfigured and there is no config.
  */
 function pickCredential(
   storedValue: string | undefined,
   envValue: string | undefined,
-): { value: string; source: SecretSource } | undefined {
-  if (storedValue) return { value: storedValue, source: "stored" };
-  if (envValue) return { value: envValue, source: "environment" };
-  return undefined;
+): string | undefined {
+  return storedValue || envValue || undefined;
 }
 
 interface DbEmailSettings {
@@ -118,16 +114,11 @@ export function resolveEmailConfig(
     provider,
     fromAddress,
     secrets: {
-      smtp2goApiKey: smtp2go?.value,
-      sendgridApiKey: sendgrid?.value,
-      smtpPassword: smtpPassword?.value,
+      smtp2goApiKey: smtp2go,
+      sendgridApiKey: sendgrid,
+      smtpPassword: smtpPassword,
       webhookSecret: env.EMAIL_WEBHOOK_SECRET || undefined,
       sendgridWebhookPublicKey: env.SENDGRID_WEBHOOK_PUBLIC_KEY || undefined,
-    },
-    secretSources: {
-      ...(smtp2go ? { smtp2goApiKey: smtp2go.source } : {}),
-      ...(sendgrid ? { sendgridApiKey: sendgrid.source } : {}),
-      ...(smtpPassword ? { smtpPassword: smtpPassword.source } : {}),
     },
     smtp: {
       host: env.SMTP_HOST?.trim() || db.smtpHost,

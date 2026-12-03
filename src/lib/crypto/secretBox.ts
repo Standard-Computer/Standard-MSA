@@ -16,7 +16,7 @@
 // Everything here is PURE: a key in, bytes out. Key resolution and
 // persistence are ./appKey.ts's job, so this file unit-tests with no database.
 
-import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 /** The one algorithm this app writes. Stored per row so a future bump can read today's rows. */
 export const SECRET_BOX_ALGORITHM = "aes-256-gcm";
@@ -133,19 +133,6 @@ export function open(sealed: SealedSecret, key: Buffer): string {
       "A stored secret could not be decrypted with this instance's encryption key.",
     );
   }
-}
-
-/**
- * Do two sealed secrets hold the same ciphertext?
- *
- * Only used by tests asserting that a replace really rewrote the row, so the
- * comparison is on ciphertext and never needs a key. Constant-time anyway:
- * the inputs are secret-derived.
- */
-export function sameCiphertext(a: SealedSecret, b: SealedSecret): boolean {
-  const left = Buffer.from(a.ciphertext, "base64url");
-  const right = Buffer.from(b.ciphertext, "base64url");
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function assertKey(key: Buffer): void {

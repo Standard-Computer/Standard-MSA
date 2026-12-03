@@ -71,7 +71,7 @@ test("no secret value ever appears in an unconfigured reason", () => {
 // resolveEmailConfig() stays PURE: the decrypted secrets arrive as a third
 // argument, so every rule below is a unit test with no database and no key.
 
-test("a stored credential wins over the env var, and the source says which", () => {
+test("a stored credential wins over the env var", () => {
   const env = {
     EMAIL_PROVIDER: "smtp2go",
     EMAIL_FROM: "a@b.co",
@@ -81,7 +81,6 @@ test("a stored credential wins over the env var, and the source says which", () 
   assert.equal(state.configured, true);
   if (state.configured) {
     assert.equal(state.config.secrets.smtp2goApiKey, "stored-value-0002");
-    assert.equal(state.config.secretSources.smtp2goApiKey, "stored");
   }
 });
 
@@ -96,8 +95,7 @@ test("env is the fallback when nothing is stored", () => {
     assert.equal(state.configured, true);
     if (state.configured) {
       assert.equal(state.config.secrets.smtp2goApiKey, "env-value-0001");
-      assert.equal(state.config.secretSources.smtp2goApiKey, "environment");
-    }
+      }
   }
 });
 
@@ -111,7 +109,6 @@ test("a stored credential alone configures the instance — the one-click case",
   assert.equal(state.configured, true);
   if (state.configured) {
     assert.equal(state.config.secrets.sendgridApiKey, "stored-value-0003");
-    assert.equal(state.config.secretSources.sendgridApiKey, "stored");
   }
 });
 
@@ -148,35 +145,10 @@ test("the inversion is narrow: every NON-secret setting still has env winning", 
     assert.equal(state.config.smtp.secure, true);
     // …while the credential alongside them came from the store.
     assert.equal(state.config.secrets.smtpPassword, "stored-value-0004");
-    assert.equal(state.config.secretSources.smtpPassword, "stored");
   }
 });
 
-test("secretSources has an entry exactly when the matching secret is set", () => {
-  // The two must not drift: the UI reads the source to decide what to render,
-  // so a source for an unset secret would claim a credential that is not there.
-  const state = resolveEmailConfig(
-    { EMAIL_PROVIDER: "smtp2go", EMAIL_FROM: "a@b.co", SMTP2GO_API_KEY: "env-value-0001" },
-    {},
-    { smtpPassword: "stored-value-0005" },
-  );
-  assert.equal(state.configured, true);
-  if (state.configured) {
-    const { secrets, secretSources } = state.config;
-    for (const field of ["smtp2goApiKey", "sendgridApiKey", "smtpPassword"] as const) {
-      assert.equal(
-        secretSources[field] !== undefined,
-        secrets[field] !== undefined,
-        `${field}: source and value must agree on presence`,
-      );
-    }
-    assert.equal(secretSources.sendgridApiKey, undefined, "nothing set from either source");
-    assert.equal(secretSources.smtp2goApiKey, "environment");
-    assert.equal(secretSources.smtpPassword, "stored");
-  }
-});
-
-test("webhook secrets stay env-only and report no source", () => {
+test("webhook secrets stay env-only, with no stored slot to come from", () => {
   const state = resolveEmailConfig(
     {
       EMAIL_PROVIDER: "smtp2go",
@@ -190,7 +162,8 @@ test("webhook secrets stay env-only and report no source", () => {
   assert.equal(state.configured, true);
   if (state.configured) {
     assert.equal(state.config.secrets.webhookSecret, "webhook-value-0006");
-    assert.deepEqual(Object.keys(state.config.secretSources), ["smtp2goApiKey"]);
+    // Env-only, and the resolver has no stored slot for them to come from.
+    assert.equal(state.config.secrets.smtp2goApiKey, "env-value-0001");
   }
 });
 

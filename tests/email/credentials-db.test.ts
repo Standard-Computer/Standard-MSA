@@ -17,6 +17,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sameCiphertext } from "../crypto/_sealed";
+
 const dbDir = mkdtempSync(join(tmpdir(), "sha5815-credentials-"));
 process.env.DATABASE_URL = `file:${join(dbDir, "test.db")}`;
 process.env.EMAIL_PROVIDER = "smtp2go";
@@ -101,20 +103,18 @@ test("a second write does not mint a second key", async () => {
   assert.equal(read.secrets.smtpPassword, STORED_PASSWORD);
 });
 
-test("a stored credential beats the env var, and the source says which", async () => {
+test("a stored credential beats the env var", async () => {
   process.env.SMTP2GO_API_KEY = ENV_KEY;
 
   // Env only, first: the fallback still works exactly as before this lane.
   let state = await config.getEmailConfig();
   assert.ok(state.configured);
   assert.equal(state.config.secrets.smtp2goApiKey, ENV_KEY);
-  assert.equal(state.config.secretSources.smtp2goApiKey, "environment");
 
   await credentials.storeEmailCredential("smtp2go", STORED_KEY);
   state = await config.getEmailConfig();
   assert.ok(state.configured);
   assert.equal(state.config.secrets.smtp2goApiKey, STORED_KEY, "stored wins over env");
-  assert.equal(state.config.secretSources.smtp2goApiKey, "stored");
 });
 
 test("env-wins still holds for every NON-secret setting", async () => {
@@ -154,7 +154,7 @@ test("replace overwrites the row; last4 moves and the old value is gone", async 
   const rows = await prisma.emailCredential.findMany();
   assert.equal(rows.length, 1, "replace overwrites rather than appending");
   assert.equal(rows[0].last4, "9999");
-  assert.ok(!secretBox.sameCiphertext(before, rows[0]), "the ciphertext really changed");
+  assert.ok(!sameCiphertext(before, rows[0]), "the ciphertext really changed");
 
   // The old value no longer resolves as the active secret.
   const read = await credentials.readStoredSecrets();
@@ -174,7 +174,6 @@ test("clear removes the stored value and falls back to env, then unconfigured", 
   let state = await config.getEmailConfig();
   assert.ok(state.configured, "the env fallback takes over");
   assert.equal(state.config.secrets.smtp2goApiKey, ENV_KEY);
-  assert.equal(state.config.secretSources.smtp2goApiKey, "environment");
 
   // …and with no env var either, back to an unconfigured state that names
   // the screen first and the variable second.

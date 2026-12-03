@@ -20,11 +20,11 @@ import {
   last4Of,
   open,
   parseKeyMaterial,
-  sameCiphertext,
   seal,
   SECRET_BOX_ALGORITHM,
   SecretBoxError,
 } from "../../src/lib/crypto/secretBox";
+import { sameCiphertext } from "./_sealed";
 
 const SECRET = "not-a-real-password-0000";
 

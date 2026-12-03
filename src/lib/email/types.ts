@@ -75,15 +75,6 @@ export interface EmailProvider {
 }
 
 /**
- * Where a resolved credential came from (SHA-5815, GH #37 item 4).
- *
- * For the three provider credentials, STORED wins and env is the fallback —
- * the inverse of every non-secret setting, which keeps env-wins. The UI
- * renders this so an operator can see which source is active.
- */
-export type SecretSource = "stored" | "environment";
-
-/**
  * Decrypted credentials from EmailCredential, keyed by the field they fill in
  * `ResolvedEmailConfig.secrets`. Passed INTO resolveEmailConfig() so that
  * function stays pure and unit-testable with no database.
@@ -120,15 +111,6 @@ export interface ResolvedEmailConfig {
     webhookSecret?: string;
     sendgridWebhookPublicKey?: string;
   };
-  /**
-   * Per-credential source for the three provider credentials. A field is
-   * absent exactly when the matching `secrets` field is unset, so the UI can
-   * distinguish "stored", "environment" and "not set" without a value.
-   *
-   * The webhook secrets are deliberately absent: they stay env-only (GH #37
-   * § Out of scope), so they have no source to choose between.
-   */
-  secretSources: Partial<Record<keyof StoredEmailSecrets, SecretSource>>;
   smtp: {
     host?: string;
     port: number;

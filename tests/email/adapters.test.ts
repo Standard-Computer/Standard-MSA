@@ -29,8 +29,7 @@ function config(secrets: ResolvedEmailConfig["secrets"]): ResolvedEmailConfig {
     provider: "any",
     fromAddress: "msa@example.com",
     secrets,
-    secretSources: {},
-  smtp: { port: 587, secure: false },
+    smtp: { port: 587, secure: false },
     baseUrl: "https://msa.example.com",
   };
 }
