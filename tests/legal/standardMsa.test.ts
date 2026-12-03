@@ -262,7 +262,7 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // variable, which this repo's eslint-plugin-security flags (and which
   // tests/legal/debrand.test.ts avoids the same way). They cover the
   // punctuation a drafter actually separates two merge fields with, and the
-  // two normalising regexes below are literals for the same reason.
+  // three normalising regexes below are literals for the same reason.
   //
   // BREAKS ARE NORMALISED, NOT ENUMERATED, because an enumeration cannot
   // win here: the renderers treat many different raw sequences as the same
@@ -281,15 +281,26 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //   "<span></span>"     AAABBB   (glued)     "AAABBB"
   //   "&nbsp;", "&#32;"   AAA BBB              "AAA BBB"
   //   ""  (nothing)       AAABBB   (glued)     "AAABBB"
+  //   "  ", "   ", "\t"    AAA  BBB  (one line)  "AAA  BBB"
+  //   " <br> ", "\t<br>\t"  AAA  BBB  (one line)  "AAA  BBB"
   //   "\n\n" (blank line)  two <p>s              two blocks
+  //
+  // The last two rows carry NO NEWLINE, and they are the reason the third
+  // normalising regex below exists. A run of horizontal whitespace is one
+  // rendered line in both renderers: the embed emits the run verbatim into a
+  // single <p> and HTML collapses it to one space on display, and the PDF
+  // keeps it inside one block's run text. So "AAA  BBB" in those cells is one
+  // line that reads "AAA BBB", not two lines — the STA-9105 defect, same as
+  // every other row but the last.
   //
   // Every row but the last puts the two phrases on ONE rendered line, so
   // every row but the last is the STA-9105 defect. The hole an enumeration
   // leaves sat BETWEEN two values it already held — "\n" (zero spaces) and
   // "  \n" (two) were both listed while " \n" (one) was not — and trailing
   // whitespace is invisible in an editor, which makes it the easiest of these
-  // to introduce by accident, not the hardest. So the body is flattened onto
-  // the canonical "\n" before matching, and the empty joiner is in the list
+  // to introduce by accident, not the hardest. So the body is flattened
+  // before matching — breaks onto the canonical "\n", horizontal whitespace
+  // runs onto a single space — and the empty joiner is in the list
   // because two tokens written with nothing between them is both the ugliest
   // shape (the phrases touch, in both renderers) and the one no separator
   // list can hold.
@@ -303,6 +314,27 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // renders one glued line. The arm broke the invariant its own carve-out
   // states. (N1 of PR #38's round-5 review, measured true: `<br><br>` was
   // 8/2 with this check green at the previous head, 7/3 now.)
+  //
+  // BUT DELETING THE TAG LEAVES THE WHITESPACE AROUND IT, and on its own that
+  // traded two shapes for six. ` <br> ` flattens to a run of two spaces with
+  // NO NEWLINE, which the newline regex does not touch — it only collapses
+  // whitespace adjacent to a newline — and which no entry in JOINERS holds,
+  // since the list has one space and comma-plus-two-spaces but not two
+  // spaces. Measured: with the tag deleted and nothing else, ` <br> `,
+  // `  <br>  `, `\t<br>\t`, NBSP`<br>`NBSP, ` <BR> ` and ` <br/> ` all went
+  // from caught to uncaught while `<br><br>` and `<br> <br>` went the other
+  // way — net minus four. So HORIZONTAL WHITESPACE RUNS COLLAPSE TO ONE
+  // SPACE as the third step, which is both the fix for those six and the
+  // close of a whole family the note below used to list as a gap. (N1 of
+  // round 6, which corrected round 5's own prescription; measured here from a
+  // baseline taken before the fix, and the mechanism re-probed against both
+  // renderers rather than taken from the review.)
+  //
+  // That third step makes three JOINERS entries unreachable rather than
+  // wrong: ",  " now normalises to ", ", NBSP to " ", and "  \n" was already
+  // dead to the newline regex. They are kept because the list documents the
+  // punctuation a drafter actually writes between two merge fields, which is
+  // a different question from what survives normalisation.
   //
   // One trap worth leaving written down: STANDARD_MSA_BODY is a TEMPLATE
   // LITERAL, so a lone `\` at the end of a line there is a JavaScript line
@@ -320,14 +352,22 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //     there is still `**\n` and not a bare break. That block is not the
   //     defect anyway: it is labelled, and one phrase per line is how a
   //     signature block should read.
-  //   - 15 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
+  //   - 24 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
   //     newline-then-space, bare newline, <br>, <br/>, <br><br>, <br> <br>,
-  //     and both backslash spellings — each 7/3 with THIS check among the
-  //     failures. At the head before the flattening landed only two of them
-  //     (bare newline, exactly two spaces) were caught; the rest published
-  //     identically and passed. <br><br> and <br> <br> were the last two to
-  //     fall, and they fell to the empty-string normalisation above, not to a
-  //     new list entry.
+  //     both backslash spellings, and each of <br>, <BR> and <br/> wrapped in
+  //     spaces, two spaces, tabs or NBSPs — each 7/3 with THIS check among
+  //     the failures. At the head before any flattening landed only two of
+  //     them (bare newline, exactly two spaces) were caught; the rest
+  //     published identically and passed.
+  //
+  //     An earlier draft of this bullet said 15 and listed two, three and
+  //     five spaces and a tab among them. That was FALSE at the head it was
+  //     written on: deleting the `<br>` tag had left those four as bare
+  //     horizontal runs, 8/2 with this check green, and the bullet asserted
+  //     the opposite. It is true now, and it is true because of the collapse
+  //     and not because the list grew — which is the fourth time a count in
+  //     this note has outrun its measurement, hence the gaps below are named
+  //     and not counted.
   //   - un-bold the signature block, i.e. the plain adjacency: REDS, as it
   //     did before. With the flattening removed it goes green with only the
   //     digest red, so this is load-bearing, not decoration.
@@ -335,22 +375,28 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //     They are listed as mutants that DO NOT red on purpose — a gap nobody
   //     has measured is indistinguishable from one nobody has.
   //
-  // REMAINING GAPS — TWO FAMILIES, named rather than counted, because what
-  // is left is open-ended and an earlier draft of this note said "after round
-  // 3 this is the only one" when it was not (N1 of round 5, measured true):
+  // REMAINING GAPS — NAMED, NOT COUNTED, and the list is not claimed
+  // complete. Every count this note has carried has since been measured
+  // false: "after round 3 this is the only one" (N1 of round 5), then "TWO
+  // FAMILIES" while plain horizontal whitespace runs were a third (N2 of
+  // round 6), then the 15-shape bullet above. What is open-ended should not
+  // be written down as a total. The ones that are measured green here:
   //
-  //   1. EMPHASIS. A phrase wrapped in emphasis pushes the real joiner out of
-  //      the list, so the BOLDED form of the same adjacency is invisible here
-  //      (measured: 8/2, this check green).
-  //   2. INLINE HTML AND ENTITIES that render to nothing or to a space —
-  //      `&nbsp;`, `&#32;`, `<!-- comment -->`, `<span></span>`, and anything
-  //      else of that shape. Each is 8/2 here, and each renders the two
-  //      phrases on one line in both renderers (the table above). `<br>` and
-  //      `<br><br>` belonged to this family and are the two the flattening
-  //      above now covers; the family itself has no finite spelling list,
-  //      which is the honest reason this is a gap and not an oversight.
+  //   - EMPHASIS. A phrase wrapped in emphasis pushes the real joiner out of
+  //     the list, so the BOLDED form of the same adjacency is invisible here
+  //     (measured: 8/2, this check green).
+  //   - INLINE HTML AND ENTITIES that render to nothing or to a space —
+  //     `&nbsp;`, `&#32;`, `<!-- comment -->`, `<span></span>`, and anything
+  //     else of that shape. Each is 8/2 here, and each renders the two
+  //     phrases on one line in both renderers (the table above). The family
+  //     has no finite spelling list, which is the honest reason this is a gap
+  //     and not an oversight.
   //
-  // Both are reachable only by matching RENDERED TEXT CONTENT rather than raw
+  // `<br>` in all its spellings belonged to that second family and PLAIN
+  // HORIZONTAL WHITESPACE RUNS were a third; both are closed by the three
+  // normalising steps, measured, not by any new list entry.
+  //
+  // These are reachable only by matching RENDERED TEXT CONTENT rather than raw
   // markdown, and that is a design decision rather than a one-line fix —
   // measured, so the claim is not just asserted: running this same joiner
   // list over the concatenated run text of each markdownToPdfBlocks block
@@ -380,7 +426,8 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   const JOINERS = ["", " ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
   const FLAT = PUBLIC
     .replace(/<br\s*\/?>/gi, "")
-    .replace(/[ \t\u00a0]*\\?[ \t\u00a0]*\r?\n[ \t\u00a0]*/g, "\n");
+    .replace(/[ \t\u00a0]*\\?[ \t\u00a0]*\r?\n[ \t\u00a0]*/g, "\n")
+    .replace(/[ \t\u00a0]+/g, " ");
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
     for (const b of phrases) {
