@@ -123,6 +123,21 @@ after(async () => {
 });
 
 /**
+ * The URL the rendered body actually cites, as a whole value.
+ *
+ * Pulled out and compared with `equal` rather than asserting a URL is
+ * SOMEWHERE in the markdown: a substring check passes just as happily on
+ * `https://msa.northwind.test.evil.example/legal`, which is the
+ * `js/incomplete-url-substring-sanitization` lesson from SHA-2960. Null when
+ * the citation is not one unbroken token — `[unset: msp_legal_url]` has a
+ * space in it, so a dropped fallback shows up here as null rather than as a
+ * near-miss.
+ */
+function citedUrl(markdown: string): string | null {
+  return markdown.match(/published at (\S+)\.\s/)?.[1] ?? null;
+}
+
+/**
  * The document this send WOULD be if `deployBase` were the answer — built
  * from the same four functions `renderSendDocument` composes, so that an
  * equality against the real render below is evidence about the real render
@@ -159,12 +174,13 @@ test("one send, two hosts: one markdown and one hash", async () => {
   assert.equal(proxied.bodyHash, local.bodyHash, "...and therefore must not change its hash");
   assert.equal(none.bodyHash, proxied.bodyHash, "a render with no request at all is the same document");
 
-  // PREMISE 1 — the body really does carry the token under test. Without
-  // this the three equalities above would hold for a body that never
-  // mentions a URL, which is how a guard like this goes quietly vacuous.
-  assert.match(proxied.markdown, /published at https:\/\/msa\.northwind\.test\/legal\./);
+  // PREMISE 1 — the body really does carry the token under test, resolved to
+  // the declared base. Without this the three equalities above would hold
+  // for a body that never mentions a URL, which is how a guard like this
+  // goes quietly vacuous.
+  assert.equal(citedUrl(proxied.markdown), `${DECLARED}/legal`, "the declared base must reach the body");
   assert.ok(!proxied.markdown.includes("{{"), "no raw token survived");
-  assert.ok(!proxied.markdown.includes("[unset:"), "the declared base must reach the body");
+  assert.ok(!proxied.markdown.includes("[unset:"), "and no labelled blank in its place");
 
   // PREMISE 2 — those two header sets ARE distinguishable, and the
   // header-derived resolver (right for /legal, wrong here) distinguishes
@@ -203,7 +219,7 @@ test("the frozen evidence copy survives being re-read on another host", async ()
 
   const blob = (await evidence.evidenceFor(send.id)) as Record<string, unknown>;
   const frozen = blob.bodyMarkdown as string;
-  assert.match(frozen, /published at https:\/\/msa\.northwind\.test\/legal\./);
+  assert.equal(citedUrl(frozen), `${DECLARED}/legal`);
 
   // ...and re-read later by someone whose browser reached a different
   // hostname. One agreement, one hash, or the evidence record's hash stops
@@ -229,11 +245,11 @@ test("a stored legalUrl wins, and is host-independent too", async () => {
   const proxied = await render.renderSendDocument(row!, { requestHeaders: PROXIED });
   const local = await render.renderSendDocument(row!, { requestHeaders: LOCAL });
 
-  assert.match(proxied.markdown, /published at https:\/\/northwind\.test\/legal\./);
-  assert.ok(
-    !proxied.markdown.includes(DECLARED),
-    "the stored field wins outright — the deploy base is a FALLBACK, not a competitor",
-  );
+  // Equality on the WHOLE citation, so this says both halves at once: the
+  // stored field is what got printed, and the deploy base did not get
+  // printed — it is a FALLBACK, not a competitor.
+  assert.equal(citedUrl(proxied.markdown), "https://northwind.test/legal");
+  assert.equal(citedUrl(local.markdown), "https://northwind.test/legal");
   assert.equal(proxied.bodyHash, local.bodyHash);
 });
 
