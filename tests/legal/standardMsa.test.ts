@@ -261,64 +261,85 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // The joiners are an explicit list rather than a RegExp built from a
   // variable, which this repo's eslint-plugin-security flags (and which
   // tests/legal/debrand.test.ts avoids the same way). They cover the
-  // punctuation a drafter actually separates two merge fields with.
+  // punctuation a drafter actually separates two merge fields with, and the
+  // two normalising regexes below are literals for the same reason.
   //
-  // The markdown hard break (two spaces then a newline) is in the list
-  // because the plain hard-broken adjacency is the shape STA-9105 actually
-  // published, and it costs nothing on correct content. Measured at this
-  // head, three ways:
+  // BREAKS ARE NORMALISED, NOT ENUMERATED, because an enumeration cannot
+  // win here: the renderers treat many different raw sequences as the same
+  // break, and the list can only ever hold the spellings somebody thought of.
+  // Probed against the real renderers at this head, `AAA<joiner>BBB`:
   //
-  //   - shipped body, hard break in the list: 10/10 green. The Client
-  //     signature block is the legal name in BOLD, a hard break, then the
-  //     address, so the joiner between the two generic phrases is `**  \n`
-  //     and never the break alone. That block is not the defect anyway — it
-  //     is a labelled signature block, where one phrase per line is how it
-  //     should read.
-  //   - un-bold that block, i.e. the plain adjacency: this check REDS on
-  //     "the Client" + hard break + "the Client's address of record". With
-  //     the hard break omitted it stays green and only the body digest reds,
-  //     so the line is load-bearing, not decoration.
-  //   - {{client_city}} planted on a hard-broken line after
-  //     {{client_address}}: now caught HERE as well as by the digest. Before
-  //     the hard break went in, this check passed it.
+  //   joiner              markdownToEmbedHtml   markdownToPdfBlocks
+  //   "  \n" (two spaces)  AAA<br>BBB            "AAA BBB"
+  //   "   \n" (three+)     AAA<br>BBB            "AAA BBB"
+  //   "\\\n" (backslash)   AAA<br>BBB            "AAA BBB"
+  //   " \n" (one space)    AAA\nBBB  (one line)  "AAA BBB"
+  //   "\t\n", "\n ", "\n"  AAA\nBBB  (one line)  "AAA BBB"
+  //   "<br>", "<br/>"     AAABBB   (glued)     "AAABBB"
+  //   ""  (nothing)       AAABBB   (glued)     "AAABBB"
+  //   "\n\n" (blank line)  two <p>s              two blocks
   //
-  // One more thing the round-2 note got wrong, and this is the correction:
-  // a hard break is two OR MORE trailing spaces, and the renderers cannot
-  // tell the spellings apart. `AAA  \nBBB`, `AAA   \nBBB` and
-  // `AAA     \nBBB` all publish the byte-identical `AAA<br>BBB` from
-  // markdownToEmbedHtml and the same space-joined paragraph from
-  // markdownToPdfBlocks. A list holding only the exact two-space form
-  // therefore misses the same defect typed with three spaces — and trailing
-  // whitespace is invisible in an editor, so that is the EASIER shape to
-  // introduce by accident, not the harder one. So the trailing whitespace is
-  // normalised to the canonical break before matching, and the list keeps one
-  // spelling of it. The same normalisation picks up the single-space and
-  // trailing-NBSP forms, which are not hard breaks at all but still put the
-  // two phrases on one rendered line.
+  // Every row but the last puts the two phrases on ONE rendered line, so
+  // every row but the last is the STA-9105 defect. The hole an enumeration
+  // leaves sat BETWEEN two values it already held — "\n" (zero spaces) and
+  // "  \n" (two) were both listed while " \n" (one) was not — and trailing
+  // whitespace is invisible in an editor, which makes it the easiest of these
+  // to introduce by accident, not the hardest. So the body is flattened onto
+  // the canonical "\n" before matching, and the empty joiner is in the list
+  // because two tokens written with nothing between them is both the ugliest
+  // shape (the phrases touch, in both renderers) and the one no separator
+  // list can hold.
   //
-  // REMAINING GAP, and it is now only this: a phrase wrapped in emphasis
-  // pushes the real joiner out of the list, so the bolded form of that same
-  // adjacency is still invisible here. Reaching it means matching rendered
-  // text content rather than raw markdown, which is a design decision rather
-  // than a one-line fix; the body digest and the send arm below cover it
-  // meanwhile. (N2 of PR #38's review, narrowed in round 2 and corrected in
-  // round 3. The note here before round 2 claimed adding the hard break at
-  // all "would fail the suite on correct content", which is false: measured,
-  // the shipped body passes.)
+  // One trap worth leaving written down: STANDARD_MSA_BODY is a TEMPLATE
+  // LITERAL, so a lone `\` at the end of a line there is a JavaScript line
+  // continuation and never reaches markdown — planting a "backslash break"
+  // the obvious way actually plants the zero-separator shape. The markdown
+  // backslash break has to be written `\\` in the source. Both shapes are
+  // covered, by the normalisation and by the empty joiner respectively.
+  //
+  // Measured at this head, each mutant planted in the Client signature block
+  // ({{client_city}} after {{client_address}}) and reverted from a pristine
+  // copy, never `git checkout --`:
+  //
+  //   - shipped body: 10/0. No false positive — the flattening leaves the
+  //     signature block as `**the Client**\n` + the address, so the joiner
+  //     there is still `**\n` and not a bare break. That block is not the
+  //     defect anyway: it is labelled, and one phrase per line is how a
+  //     signature block should read.
+  //   - 13 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
+  //     newline-then-space, bare newline, <br>, <br/>, and both backslash
+  //     spellings — each 7/3 with THIS check among the failures. At the head
+  //     before this change only two of the 13 (bare newline, exactly two
+  //     spaces) were caught; the other 11 published identically and passed.
+  //   - un-bold the signature block, i.e. the plain adjacency: REDS, as it
+  //     did before. With the flattening removed it goes green with only the
+  //     digest red, so this is load-bearing, not decoration.
+  //
+  // REMAINING GAP, and after round 3 this is the only one: a phrase wrapped
+  // in emphasis pushes the real joiner out of the list, so the BOLDED form of
+  // that same adjacency is still invisible here (measured: 8/2, this check
+  // green). Reaching it means matching rendered text content rather than raw
+  // markdown, which is a design decision rather than a one-line fix; the body
+  // digest and the send arm below cover it meanwhile. That justification is
+  // true of the emphasis family ONLY — it was false of the break family,
+  // which is what the flattening above closed. (N2/N3 of PR #38's review:
+  // the note here claimed in round 1 that covering the hard break "would fail
+  // the suite on correct content", and in round 2 that the break family was
+  // covered when only one spelling of it was. Both were measured false.)
   //
   // NOT a gap, deliberately: two generic phrases separated by a BLANK line
   // are two paragraphs. That is ordinary structure and reads correctly on the
-  // page, so widening the normalisation to "\n\n" would red on correct
-  // content — the mistake the pre-round-2 note wrongly claimed this check had
-  // already made.
-  const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
-  const SUBJECT = PUBLIC.replace(/[ \t\u00a0]+\n/g, "  \n");
+  // page, so flattening "\n\n" too would red on correct content.
+  const JOINERS = ["", " ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
+  const FLAT = PUBLIC
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/[ \t\u00a0]*\\?[ \t\u00a0]*\r?\n[ \t\u00a0]*/g, "\n");
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
     for (const b of phrases) {
       for (const joiner of JOINERS) {
         assert.ok(
-          !SUBJECT.includes(`${a}${joiner}${b}`),
+          !FLAT.includes(`${a}${joiner}${b}`),
           `two generic phrases are adjacent: "${a}${joiner}${b}"`,
         );
       }
