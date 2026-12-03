@@ -159,13 +159,17 @@ usable starting draft instead of an outline. The brand side of it needs
 nothing from you beyond the install settings above. The *money* side does,
 and so does the **prose**: read it, not just the table below. The document
 assumes a US practice — a dental or medical one — and names specific
-vendors inside its obligations. It lists four named US internet carriers as
-the ones it covers, makes UniFi the firewall brand that decides whether you
-owe firewall logs at all, has you consent in advance to Microsoft Windows
-updates, names Microsoft Office as practice-critical software, and talks
-about practice management, imaging and credit-charge systems and `DDS`
-e-waste disposal throughout. If your clients are in another vertical, or
-your region has different carriers, those clauses are yours to rewrite.
+vendors inside its obligations. Four US carriers appear among the examples
+in the clause disclaiming responsibility for third-party failures; UniFi is
+the example firewall whose logs it will produce, with "or other designated
+and approved firewall" as the stated alternative; the Software Updates
+clause gives *you* complete discretion over when Windows updates are
+applied and to which systems; Microsoft Office is named as practice-critical
+software; and practice management, imaging and credit-charge systems and
+`DDS` e-waste disposal appear in the support and fee clauses. If your clients
+are in another vertical, those clauses are yours to rewrite. The carriers are
+not a coverage list and need no regional edit — that clause already
+generalises to "any other services provided by a third party".
 
 The commercial figures arrive as **draft defaults you edit**, and they are
 the contributor's figures, not a recommendation:
