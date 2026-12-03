@@ -671,3 +671,61 @@ test("the operator gate is on the page and on every write action", async () => {
     sessionCookie = real;
   }
 });
+
+test("the queue sweep redacts a stored credential out of an error no adapter pre-redacted", () => {
+  // Why this shape. Every adapter already runs its own error through
+  // redactSecrets(secretsFrom(config)), so for an error an adapter RETURNS,
+  // queue.ts's own redaction in recordFailure is a second layer and no test
+  // can tell the two apart. The sweep's catch is different: it handles an
+  // error that ESCAPED the adapter, so it is the only thing standing between
+  // a thrown message and a durable, operator-rendered column — and the
+  // active credential there is a stored one that redactSecrets() cannot find
+  // in process.env for itself.
+  //
+  // The throw is planted where smtp2go.ts has no try: it reads `res.ok`
+  // outside both of its try blocks, so a Response whose `ok` getter throws
+  // propagates out of send() exactly as a future adapter's unguarded bug
+  // would.
+  return (async () => {
+    await post(actions.saveEmailSettings, saveFields("smtp2go", SMTP2GO_KEY));
+    const queue = await import("../../src/lib/email/queue");
+
+    const outbound = await prisma.emailOutbound.create({
+      data: {
+        toAddress: "rcpt@example.com",
+        subject: "sweep",
+        bodyText: "body",
+        kind: "test",
+        refJson: "{}",
+        linksJson: "[]",
+        status: "queued",
+        nextAttemptAt: new Date(Date.now() - 1000), // due
+      },
+    });
+
+    globalThis.fetch = (() =>
+      Promise.resolve({
+        json: () => Promise.resolve({ data: {} }),
+        get ok(): boolean {
+          throw new Error(`adapter blew up holding ${SMTP2GO_KEY}`);
+        },
+        status: 200,
+        headers: new Headers(),
+      } as unknown as Response)) as typeof fetch;
+
+    const swept = await queue.processEmailQueue();
+    assert.equal(swept.attempted, 1, "the sweep claimed the due row");
+
+    const after = await prisma.emailOutbound.findUniqueOrThrow({ where: { id: outbound.id } });
+    assert.ok(after.lastError, "the sweep recorded the escaped error");
+    assert.match(after.lastError, /Sweep error/, "and it is the sweep's own path");
+    assert.ok(!after.lastError.includes(SMTP2GO_KEY), "lastError leaks the stored credential");
+    assert.ok(after.lastError.includes("[redacted]"), "and it says something was removed");
+    // The row is requeued rather than stranded in "sending".
+    assert.equal(after.status, "queued");
+
+    // The operator UI renders lastError, so the screen must be clean too.
+    const screen = await renderedScreen();
+    assert.ok(!screen.includes(SMTP2GO_KEY), "the delivery log on screen leaks the credential");
+  })();
+});

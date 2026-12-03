@@ -86,6 +86,16 @@ export async function attemptDelivery(
  * one that redactSecrets() cannot find in process.env by itself — so the
  * resolved secrets come in through secretsFrom(). An SMTP server that quotes
  * the AUTH exchange back in its rejection is exactly the case this closes.
+ *
+ * This is deliberately a SECOND layer: all three adapters already redact
+ * against the same secrets before returning. Measured (SHA-5815 mutation
+ * round): removing either layer alone kills no test, because the other one
+ * catches it; removing both fails two tests in
+ * tests/email/stored-credential-e2e.test.ts. The layer is kept because the
+ * adapter contract is "never throws for delivery failures", not "never
+ * returns an unredacted string", and a fourth adapter is one file. The path
+ * with no second layer — an error that ESCAPED an adapter — is the sweep's
+ * catch below, and that one has its own test.
  */
 async function recordFailure(
   outbound: EmailOutbound,
