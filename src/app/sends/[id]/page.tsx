@@ -3,7 +3,15 @@ import { notFound } from "next/navigation";
 
 import { CopyButton } from "@/components/legal/CopyButton";
 import { getEmailConfig } from "@/lib/email/config";
-import { FUNNEL_STAGES, funnelFor, readSeconds } from "@/lib/sends/lifecycle";
+import { firstDeclineOf } from "@/lib/sends/evidence";
+import {
+  FUNNEL_LABEL,
+  FUNNEL_STAGES,
+  funnelFor,
+  readSeconds,
+  sendStatusLabel,
+  summarizeEventMeta,
+} from "@/lib/sends/lifecycle";
 import { outboundsForSend, projectDeliverySignals } from "@/lib/sends/projection";
 import { renderSendDocument } from "@/lib/sends/render";
 import { sendById } from "@/lib/sends/sends";
@@ -58,6 +66,10 @@ export default async function SendDetailPage({
   const seconds = readSeconds(send.events);
   const viewPings = send.events.filter((e) => e.type === COLLAPSED);
   const trail = send.events.filter((e) => e.type !== COLLAPSED);
+  // The same first-decline rule the evidence builders use, from the same
+  // helper, so this screen cannot disagree with the PDF it links to.
+  const declined = firstDeclineOf(send);
+  const hasEvidence = send.acceptance !== null || declined !== null;
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16">
@@ -69,7 +81,7 @@ export default async function SendDetailPage({
       <h1 className="mt-2 text-2xl font-semibold">{send.recipient.email}</h1>
       <p className="mt-1 text-slate-600">
         {rendered.title} v{rendered.version} · status{" "}
-        <strong className="text-slate-900">{send.status}</strong>
+        <strong className="text-slate-900">{sendStatusLabel(send.status)}</strong>
       </p>
 
       {msg ? (
@@ -105,7 +117,7 @@ export default async function SendDetailPage({
         <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
           {FUNNEL_STAGES.map((stage) => (
             <div key={stage} className="flex gap-1.5">
-              <dt className="text-slate-500">{stage}</dt>
+              <dt className="text-slate-500">{FUNNEL_LABEL[stage]}</dt>
               <dd className={funnel[stage] > 0 ? "font-medium text-green-700" : "text-slate-400"}>
                 {funnel[stage] > 0 ? "yes" : "no"}
               </dd>
@@ -158,8 +170,12 @@ export default async function SendDetailPage({
                 <td className="p-2 font-medium">{event.type}</td>
                 <td className="p-2">{event.ip ?? "—"}</td>
                 <td className="p-2 max-w-48 truncate">{event.userAgent ?? "—"}</td>
+                {/* Summarised, not verbatim: a declined event now freezes
+                    the whole presented agreement into its own meta, and the
+                    raw blob would be a contract inside one cell (SHA-5823).
+                    The full value is in the evidence downloads. */}
                 <td className="p-2 max-w-64 truncate text-slate-600">
-                  {event.metaJson === "{}" ? "—" : event.metaJson}
+                  {summarizeEventMeta(event.metaJson)}
                 </td>
               </tr>
             ))}
@@ -216,32 +232,68 @@ export default async function SendDetailPage({
         </p>
       </section>
 
+      {/* Evidence for BOTH endings (SHA-5823, GH #39). A declined send used
+          to say "Not accepted yet." and offer no download at all, so the only
+          record of a refusal was a row on the list screen. */}
       <section className="mt-6 rounded-lg border border-slate-200 p-4">
-        <h2 className="font-medium">Acceptance evidence</h2>
+        <h2 className="font-medium">Evidence</h2>
         {send.acceptance ? (
+          <dl className="mt-2 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-slate-500">Outcome</dt>
+            <dd className="font-medium text-green-700">Accepted</dd>
+            <dt className="text-slate-500">Accepted</dt>
+            <dd>{send.acceptance.acceptedAt.toISOString().replace("T", " ").slice(0, 19)} UTC</dd>
+            <dt className="text-slate-500">Signed by</dt>
+            <dd>{send.acceptance.acceptorName ?? "—"}</dd>
+            <dt className="text-slate-500">IP</dt>
+            <dd>{send.acceptance.ip ?? "—"}</dd>
+            <dt className="text-slate-500">User agent</dt>
+            <dd className="truncate">{send.acceptance.userAgent ?? "—"}</dd>
+          </dl>
+        ) : null}
+
+        {declined ? (
+          <dl className="mt-2 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-slate-500">Outcome</dt>
+            <dd className="font-medium text-amber-700">Declined</dd>
+            <dt className="text-slate-500">Declined</dt>
+            <dd>{declined.occurredAt.toISOString().replace("T", " ").slice(0, 19)} UTC</dd>
+            <dt className="text-slate-500">IP</dt>
+            <dd>{declined.ip ?? "—"}</dd>
+            <dt className="text-slate-500">User agent</dt>
+            <dd className="truncate">{declined.userAgent ?? "—"}</dd>
+          </dl>
+        ) : null}
+
+        {send.acceptance && declined ? (
+          <p className="mt-2 text-xs text-slate-500">
+            Declined first and accepted afterwards, which is allowed. Both acts are kept;
+            the acceptance is the one in force.
+          </p>
+        ) : null}
+
+        {hasEvidence ? (
           <>
-            <dl className="mt-2 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt className="text-slate-500">Accepted</dt>
-              <dd>{send.acceptance.acceptedAt.toISOString().replace("T", " ").slice(0, 19)} UTC</dd>
-              <dt className="text-slate-500">Signed by</dt>
-              <dd>{send.acceptance.acceptorName ?? "—"}</dd>
-              <dt className="text-slate-500">IP</dt>
-              <dd>{send.acceptance.ip ?? "—"}</dd>
-              <dt className="text-slate-500">User agent</dt>
-              <dd className="truncate">{send.acceptance.userAgent ?? "—"}</dd>
-            </dl>
             <p className="mt-3 text-sm">
+              <Link href={`/sends/${send.id}/evidence/pdf`} className="text-blue-700">
+                Download the evidence record (PDF)
+              </Link>
+              <span className="text-slate-400"> · </span>
               <Link href={`/sends/${send.id}/evidence`} className="text-blue-700">
-                Download the evidence record (JSON)
+                JSON
               </Link>
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Self-contained: the merged body as accepted, its SHA-256, the recipient, and the
-              full event trail frozen at signature.
+              Self-contained: the agreement text as{" "}
+              {send.acceptance ? "signed" : "presented"}, its SHA-256, the recipient, the
+              full event log with times, IP and browser, and a signature block at the
+              bottom.
             </p>
           </>
         ) : (
-          <p className="mt-2 text-sm text-slate-600">Not accepted yet.</p>
+          <p className="mt-2 text-sm text-slate-600">
+            Neither accepted nor declined yet, so there is nothing to evidence.
+          </p>
         )}
       </section>
     </main>

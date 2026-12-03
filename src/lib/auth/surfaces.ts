@@ -178,7 +178,12 @@ export const SURFACES: readonly Surface[] = [
   { pattern: "/sends", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/new", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/notices", kind: "operator", refusal: "redirect" },
-  // Specific before general: the evidence download is data, not a screen.
+  // Specific before general: the evidence downloads are data, not screens.
+  // Both are refused as `status`, and the PDF is listed first because the
+  // JSON entry above it is three segments and would not match a four-segment
+  // path anyway — leaving the PDF to UNMATCHED, which classifies it as an
+  // operator SCREEN and would answer a download with a 303 (SHA-5823).
+  { pattern: "/sends/[id]/evidence/pdf", kind: "operator", refusal: "status" },
   { pattern: "/sends/[id]/evidence", kind: "operator", refusal: "status" },
   { pattern: "/sends/[id]", kind: "operator", refusal: "redirect" },
   { pattern: "/visits/export", kind: "operator", refusal: "status" },
