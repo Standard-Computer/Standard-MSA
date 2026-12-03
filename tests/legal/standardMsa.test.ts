@@ -283,15 +283,20 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //   ""  (nothing)       AAABBB   (glued)     "AAABBB"
   //   "  ", "   ", "\t"    AAA  BBB  (one line)  "AAA  BBB"
   //   " <br> ", "\t<br>\t"  AAA  BBB  (one line)  "AAA  BBB"
+  //   U+2009, U+2002,      AAA BBB   (one line)  "AAA BBB"
+  //     U+3000, U+2007, U+202F  (each one <p>, one block)
+  //   U+200B (zero width)  AAABBB   (glued)     "AAABBB"
   //   "\n\n" (blank line)  two <p>s              two blocks
   //
-  // The last two rows carry NO NEWLINE, and they are the reason the third
-  // normalising regex below exists. A run of horizontal whitespace is one
-  // rendered line in both renderers: the embed emits the run verbatim into a
-  // single <p> and HTML collapses it to one space on display, and the PDF
-  // keeps it inside one block's run text. So "AAA  BBB" in those cells is one
-  // line that reads "AAA BBB", not two lines — the STA-9105 defect, same as
-  // every other row but the last.
+  // Every row from `""` down to U+200B carries NO NEWLINE, and the whitespace
+  // ones among them are the reason the third normalising regex below exists.
+  // A run of whitespace with no newline in it is one rendered line in both
+  // renderers: the embed emits the run verbatim into a single <p> and HTML
+  // collapses it to one space on display, and the PDF keeps it inside one
+  // block's run text. So "AAA  BBB" in those cells is one line that reads
+  // "AAA BBB", not two lines — the STA-9105 defect, same as every other row
+  // but the last. (U+3000 is the one HTML does not collapse on display: it
+  // stays a visible wide gap. Still one line, so still the defect.)
   //
   // Every row but the last puts the two phrases on ONE rendered line, so
   // every row but the last is the STA-9105 defect. The hole an enumeration
@@ -299,8 +304,9 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // "  \n" (two) were both listed while " \n" (one) was not — and trailing
   // whitespace is invisible in an editor, which makes it the easiest of these
   // to introduce by accident, not the hardest. So the body is flattened
-  // before matching — breaks onto the canonical "\n", horizontal whitespace
-  // runs onto a single space — and the empty joiner is in the list
+  // before matching — breaks onto the canonical "\n", and every run of
+  // whitespace that is NOT a newline onto a single space — and the empty
+  // joiner is in the list
   // because two tokens written with nothing between them is both the ugliest
   // shape (the phrases touch, in both renderers) and the one no separator
   // list can hold.
@@ -323,12 +329,29 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // spaces. Measured: with the tag deleted and nothing else, ` <br> `,
   // `  <br>  `, `\t<br>\t`, NBSP`<br>`NBSP, ` <BR> ` and ` <br/> ` all went
   // from caught to uncaught while `<br><br>` and `<br> <br>` went the other
-  // way — net minus four. So HORIZONTAL WHITESPACE RUNS COLLAPSE TO ONE
-  // SPACE as the third step, which is both the fix for those six and the
-  // close of a whole family the note below used to list as a gap. (N1 of
-  // round 6, which corrected round 5's own prescription; measured here from a
-  // baseline taken before the fix, and the mechanism re-probed against both
-  // renderers rather than taken from the review.)
+  // way — net minus four. So WHITESPACE RUNS COLLAPSE TO ONE SPACE as the
+  // third step, which is both the fix for those six and the close of a whole
+  // family the note below used to list as a gap. (N1 of round 6, which
+  // corrected round 5's own prescription; measured here from a baseline taken
+  // before the fix, and the mechanism re-probed against both renderers rather
+  // than taken from the review.)
+  //
+  // AND THAT STEP IS THE COMPLEMENT OF `\n`, NOT A LIST OF THREE CHARACTERS.
+  // It was first written `[ \t\u00a0]`, which is the same enumeration mistake
+  // this note argues against six paragraphs above: space, tab and NBSP are
+  // the three spellings somebody thought of, and every other whitespace
+  // character stayed invisible to the check. Measured at the previous head,
+  // each 8/2 with this check GREEN — U+2009 THIN SPACE, U+2002 EN SPACE,
+  // U+3000 IDEOGRAPHIC SPACE, U+2007 FIGURE SPACE, U+202F NARROW NBSP, a run
+  // of two thin spaces, and a space followed by a thin space. Probed against
+  // the renderers rather than reasoned about: each is ONE <p> and ONE PDF
+  // block, reading "AAA BBB" or "AAA  BBB", so each is the STA-9105 defect
+  // exactly like the rows in the table. The class is now `[^\S\n]` — all of
+  // JavaScript's whitespace except the line feed the second step has just
+  // made canonical — so the step covers the family instead of a sample of it,
+  // and it is still a literal RegExp for eslint-plugin-security's sake.
+  // Note what that buys for free: U+FEFF is in `\s`, so the zero-width
+  // no-break space collapses too (measured 7/3, RED). (N1 of round 7.)
   //
   // That third step makes three JOINERS entries unreachable rather than
   // wrong: ",  " now normalises to ", ", NBSP to " ", and "  \n" was already
@@ -352,49 +375,70 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //     there is still `**\n` and not a bare break. That block is not the
   //     defect anyway: it is labelled, and one phrase per line is how a
   //     signature block should read.
-  //   - 24 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
-  //     newline-then-space, bare newline, <br>, <br/>, <br><br>, <br> <br>,
-  //     both backslash spellings, and each of <br>, <BR> and <br/> wrapped in
-  //     spaces, two spaces, tabs or NBSPs — each 7/3 with THIS check among
-  //     the failures. At the head before any flattening landed only two of
-  //     them (bare newline, exactly two spaces) were caught; the rest
-  //     published identically and passed.
+  //   - these adjacency shapes, NAMED AND NOT COUNTED for the same reason the
+  //     gaps below are — nothing, one/two/three/five spaces, tab, NBSP,
+  //     newline-then-space, bare newline, the two-spaces-then-newline hard
+  //     break, <br>, <br/>, <br><br>, <br> <br>, both backslash spellings,
+  //     each of <br>, <BR> and <br/> wrapped in spaces, two spaces, tabs or
+  //     NBSPs, and each of the seven Unicode space shapes listed above (plus
+  //     U+2003, U+1680, form feed, vertical tab and U+FEFF, probed here for
+  //     the same reason) — each 7/3 with THIS check among the failures.
   //
-  //     An earlier draft of this bullet said 15 and listed two, three and
-  //     five spaces and a tab among them. That was FALSE at the head it was
-  //     written on: deleting the `<br>` tag had left those four as bare
-  //     horizontal runs, 8/2 with this check green, and the bullet asserted
-  //     the opposite. It is true now, and it is true because of the collapse
-  //     and not because the list grew — which is the fourth time a count in
-  //     this note has outrun its measurement, hence the gaps below are named
-  //     and not counted.
+  //     Before any flattening landed (d6331e5), FOUR of them were caught, and
+  //     they were caught by bare list membership rather than by any
+  //     normalisation: one space, NBSP, bare newline, and the
+  //     two-spaces-then-newline hard break — the four JOINERS entries that
+  //     happen to be whitespace. Everything else on that list, including a
+  //     bare two-space run and the zero-separator shape, published
+  //     identically and passed.
+  //
+  //     Two earlier drafts of this bullet were measured FALSE, which is why it
+  //     no longer carries a total. One said 15 and listed two, three and five
+  //     spaces and a tab among them, at a head where deleting the `<br>` tag
+  //     had left those four as bare horizontal runs, 8/2 and green. Its
+  //     replacement said 24 over an enumeration of 27, and said "only two"
+  //     were caught before the flattening where the measurement says four,
+  //     naming "exactly two spaces" for what was actually the hard break — a
+  //     bare two-space run was green there. (N2/N3 of round 7, both measured
+  //     true here against d6331e5 before being written down.)
   //   - un-bold the signature block, i.e. the plain adjacency: REDS, as it
   //     did before. With the flattening removed it goes green with only the
   //     digest red, so this is load-bearing, not decoration.
-  //   - the two named gaps, &nbsp; and <!-- x -->: 8/2, this check green.
-  //     They are listed as mutants that DO NOT red on purpose — a gap nobody
-  //     has measured is indistinguishable from one nobody has.
+  //   - the named gaps &nbsp;, &#32;, <!-- x -->, <span></span>, U+200B and
+  //     the bolded adjacency: 8/2, this check green. They are listed as
+  //     mutants that DO NOT red on purpose — a gap nobody has measured is
+  //     indistinguishable from one nobody has.
+  //   - the blank-line carve-out: 8/2, green, for the semantic reason set out
+  //     at the end of this note and not by accident.
   //
   // REMAINING GAPS — NAMED, NOT COUNTED, and the list is not claimed
   // complete. Every count this note has carried has since been measured
   // false: "after round 3 this is the only one" (N1 of round 5), then "TWO
   // FAMILIES" while plain horizontal whitespace runs were a third (N2 of
-  // round 6), then the 15-shape bullet above. What is open-ended should not
-  // be written down as a total. The ones that are measured green here:
+  // round 6), then the 15-shape bullet, then the 24-over-27 that replaced it.
+  // What is open-ended should not be written down as a total. The ones that
+  // are measured green here:
   //
   //   - EMPHASIS. A phrase wrapped in emphasis pushes the real joiner out of
   //     the list, so the BOLDED form of the same adjacency is invisible here
   //     (measured: 8/2, this check green).
-  //   - INLINE HTML AND ENTITIES that render to nothing or to a space —
-  //     `&nbsp;`, `&#32;`, `<!-- comment -->`, `<span></span>`, and anything
-  //     else of that shape. Each is 8/2 here, and each renders the two
-  //     phrases on one line in both renderers (the table above). The family
-  //     has no finite spelling list, which is the honest reason this is a gap
-  //     and not an oversight.
+  //   - THINGS THAT RENDER TO NOTHING OR TO A SPACE WITHOUT BEING WHITESPACE.
+  //     Inline HTML and entities — `&nbsp;`, `&#32;`, `<!-- comment -->`,
+  //     `<span></span>` — and literal invisible characters outside `\s`, of
+  //     which U+200B ZERO WIDTH SPACE is the measured example (8/2, green,
+  //     and one glued PDF block reading "AAABBB", so it is the defect). Note
+  //     the near miss that makes this family worth stating precisely: its
+  //     neighbour U+FEFF *is* in `\s`, so the third normalising step catches
+  //     that one (7/3) and not this one. The family has no finite spelling
+  //     list, which is the honest reason it is a gap and not an oversight.
   //
-  // `<br>` in all its spellings belonged to that second family and PLAIN
-  // HORIZONTAL WHITESPACE RUNS were a third; both are closed by the three
-  // normalising steps, measured, not by any new list entry.
+  // `<br>` in all its spellings belonged to that second family, and WHITESPACE
+  // RUNS WITH NO NEWLINE were a third; both are closed by the three
+  // normalising steps, measured, not by any new list entry. "Whitespace" there
+  // means `\s` minus the newline and nothing narrower — an earlier draft of
+  // this very sentence claimed the family was closed while the step read
+  // `[ \t\u00a0]` and seven Unicode space shapes were green (N1 of round 7,
+  // reproduced here from a baseline at the previous head before being fixed).
   //
   // These are reachable only by matching RENDERED TEXT CONTENT rather than raw
   // markdown, and that is a design decision rather than a one-line fix —
@@ -426,8 +470,8 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   const JOINERS = ["", " ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
   const FLAT = PUBLIC
     .replace(/<br\s*\/?>/gi, "")
-    .replace(/[ \t\u00a0]*\\?[ \t\u00a0]*\r?\n[ \t\u00a0]*/g, "\n")
-    .replace(/[ \t\u00a0]+/g, " ");
+    .replace(/[^\S\n]*\\?[^\S\n]*\r?\n[^\S\n]*/g, "\n")
+    .replace(/[^\S\n]+/g, " ");
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
     for (const b of phrases) {
