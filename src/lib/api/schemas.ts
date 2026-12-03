@@ -92,6 +92,16 @@ export const PublishSchema = z
       .enum(["all", "accepted"])
       .describe('Audience for the update notices (default "all" stale recipients).')
       .optional(),
+    retirePrevious: z
+      .boolean()
+      .describe(
+        "Required to publish a second agreement of a kind that only one of may be in force at " +
+          "a time (today: msa). Without it, publishing while another MSA is in force returns 409 " +
+          "`conflict` naming that document and writes nothing; with it, that document is retired " +
+          "in the same transaction. It stays readable at its own URL, labelled superseded. " +
+          "Ignored for kinds with no such rule, and for republishing an already-published version.",
+      )
+      .optional(),
   })
   .describe("Publish a draft document version.");
 
@@ -171,6 +181,7 @@ export const DocumentSchema = z.object({
   title: z.string(),
   kind: z.string(),
   currentVersion: z.int().nullable().describe("Highest published version, or null while all versions are drafts."),
+  retiredAt: z.iso.datetime().nullable().describe("When this document was SUPERSEDED by another of the same kind, or null when it is in force. A superseded agreement keeps its published URL and its citable publicId, but drops out of /legal, the embed and the send picker, and POST /sends refuses it."),
 });
 
 export const WebhookSchema = z.object({

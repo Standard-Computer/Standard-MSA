@@ -1,0 +1,22 @@
+-- SHA-5853 / GH #42: one MSA in force at a time.
+--
+-- ADD-ONLY: one nullable column, no index, nothing dropped, renamed or
+-- retyped. A rollback is "ignore the new column" — every existing row reads
+-- NULL, which is this column's "in force" value, so an install that has not
+-- retired anything is bit-for-bit unchanged in behaviour.
+--
+-- NO BACKFILL, and that is the correct choice rather than an omission. NULL
+-- already means "in force", and every document that exists before this
+-- migration is in force: the one-active-MSA rule starts applying at the next
+-- publish, not retroactively. An install that somehow already has two
+-- published MSAs (there was nothing stopping it) keeps both visible until an
+-- operator publishes again and is asked which to retire — this migration is
+-- not the place to pick one of a customer's live agreements and hide it.
+--
+-- Deliberately NOT touching LegalDocumentVersion. Retiring is a document
+-- flag, never a version edit: publishedAt stays set and publicId stays as
+-- issued, because a customer who accepted "msa-v2-20261101" must be able to
+-- cite that string forever (the write-once rule on publicId).
+
+-- AlterTable
+ALTER TABLE "LegalDocument" ADD COLUMN "retiredAt" DATETIME;

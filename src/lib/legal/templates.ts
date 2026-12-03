@@ -24,19 +24,93 @@
 // the brief ten-section SHA-3086 example written for this repo; it is the
 // full Managed Services Agreement the author contributed for the purpose,
 // in ./standardMsa.ts, de-branded to this file's own token vocabulary. The
-// example is gone rather than kept beside it: two MSA starters would make
-// "the default MSA" ambiguous at import, which GH #35 rules out by name.
+// example is gone rather than kept beside it: it was a stub, and keeping a
+// stub beside the real agreement is what GH #35 ruled out.
+//
+// SHA-5853 / GH #42 THEN ADDED A SECOND MSA, and it is worth being precise
+// about why that does not reopen GH #35. What #35 forbade was an ambiguous
+// DEFAULT — two entries with equal claim to being "the MSA". Sean's #42
+// (mail 6066) permits a second BUNDLED msa-kind starter and keeps the one
+// above as the labelled default (`isDefault`). What stays singular is not
+// the number of starters on the shelf but the number of MSAs an install has
+// PUBLISHED at once, which is enforced where publishing happens
+// (./authoring.ts's publishWithExclusivity) rather than by shortening this
+// array.
 
+import { COASTAL_NETWORKS_MSA_BODY, COASTAL_NETWORKS_MSA_DEFAULTS } from "./coastalNetworksMsa";
 import { STANDARD_MSA_BODY, STANDARD_MSA_DEFAULTS } from "./standardMsa";
 
+// SHA-5853 / GH #42 ADDS A SECOND MSA STARTER, and with it a distinction this
+// type did not previously have to make: between the name of the ENTRY in this
+// registry and the identity of the DOCUMENT importing it creates.
+//
+// They used to be one string. `slug` was the registry key, the value the
+// gallery form posts, AND the slug importTemplateAction gave the new
+// document — which is a public URL. That is fine while every starter was
+// written for this repo. It stops being fine for a starter contributed by an
+// outside firm: GH #42 names its entry "coastal-networks-msa" after the
+// contributor, and `title` / `documentSlug` are both HARD-SET into the
+// published document by importTemplateAction, where they become the <h1> of
+// /legal/{slug}, the PDF cover line, the embed heading and the URL itself,
+// with no operator edit anywhere on that path. A self-hosting MSP would have
+// published a contract named after a firm that is not them, uncorrectably.
+//
+// So the two are separate fields with separate rules:
+//
+//   • `slug`, `galleryLabel` and `description` are OPERATOR-FACING. They name
+//     the entry in the import picker, and they may say whose template it is —
+//     that is the useful thing to tell an operator choosing one.
+//   • `documentSlug` and `title` are the PUBLISHED DOCUMENT's identity. They
+//     reach the public surface, so they carry no contributor's brand.
+//
+// tests/legal/debrand.test.ts is the fence for that split, in both
+// directions: the label IS on the picker, and it is NOT reachable from any
+// published surface.
+
 export type StarterTemplate = {
-  /** Suggested slug; the operator can change it at import. */
+  /**
+   * Registry id: the key `starterTemplate()` resolves and the value the
+   * gallery form posts. NOT the imported document's slug — that is
+   * `documentSlug`, and for a contributed template the two differ.
+   *
+   * Operator-facing, so this may name a contributor.
+   */
   slug: string;
   kind: string;
+  /**
+   * The slug the imported document gets, and therefore its public URL at
+   * /legal/{documentSlug}. Fixed at creation (a slug is a public URL) and
+   * hard-set by importTemplateAction, so it must already be de-branded.
+   *
+   * Equal to `slug` for the templates written for this repo; different for a
+   * contributed one, whose registry id names its contributor.
+   */
+  documentSlug: string;
+  /**
+   * The imported document's title — its <h1>, PDF cover line and embed
+   * heading. Must be the name the body's own opening heading gives it
+   * (tests/legal/authoring.test.ts pins the two to each other), and must be
+   * de-branded for the same reason `documentSlug` must.
+   */
   title: string;
+  /**
+   * What the import picker calls this entry. Operator-facing: unlike
+   * `title` it never reaches a published document, so it may name the firm
+   * that contributed the template, which is what tells an operator what
+   * they are importing.
+   */
+  galleryLabel: string;
+  /** One line in the picker: what this template is for (GH #42 item E). */
+  description: string;
   /** Draft defaults for tokens that are neither MSP- nor client-sourced. */
   variables: Record<string, string>;
   bodyMarkdown: string;
+  /**
+   * The labelled default for its kind. GH #42 keeps the StandardMSA starter
+   * the default MSA; a second MSA starter is an alternative, not a
+   * replacement. Presentation only — nothing branches on it.
+   */
+  isDefault?: boolean;
 };
 
 export const TEMPLATE_DISCLAIMER =
@@ -208,6 +282,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
     slug: "msa",
     kind: "msa",
+    documentSlug: "msa",
     // A document's title must be what the document calls itself. This one is
     // the <h1> of /legal/<slug> and the PDF cover line, so if it disagreed
     // with the body's own opening heading a fresh install would publish a
@@ -220,13 +295,48 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     // <option value="msa"> on /documents/new are a different string: they
     // label the KIND, not this document, and they stay as they are.
     title: "Managed Services Agreement",
+    galleryLabel: "Managed Services Agreement",
+    description:
+      "The full managed-services agreement this install ships as its default MSA — term, " +
+      "responsibilities, confidentiality, liability and termination.",
+    isDefault: true,
     variables: STANDARD_MSA_DEFAULTS,
     bodyMarkdown: STANDARD_MSA_BODY,
+  },
+  // SHA-5853 / GH #42: a second MSA starter, contributed by an outside firm.
+  //
+  // It does NOT displace the default above — Sean's #42 asks for a second
+  // option in the gallery, not a replacement — and it is the one entry whose
+  // registry id and document identity differ. `slug` names the contributor
+  // because that is what an operator needs in order to choose between two
+  // MSAs; `documentSlug` and `title` are the de-branded identity of the
+  // document the import creates, because those reach the public surface.
+  //
+  // The title is the name the body gives itself in its own opening sentence
+  // ("This Master Service Agreement (the 'MSA' or 'Terms')"), which is both
+  // what authoring.test.ts requires and the reason it is the right title:
+  // the heading a client is shown must match the clause they accept.
+  {
+    slug: "coastal-networks-msa",
+    kind: "msa",
+    documentSlug: "master-service-agreement",
+    title: "Master Service Agreement",
+    galleryLabel: "Coastal Networks MSA",
+    description:
+      "A contributed alternative MSA, written for an MSP serving dental practices and other " +
+      "HIPAA covered entities. Longer and more prescriptive than the default.",
+    variables: COASTAL_NETWORKS_MSA_DEFAULTS,
+    bodyMarkdown: COASTAL_NETWORKS_MSA_BODY,
   },
   {
     slug: "hipaa-baa",
     kind: "hipaa-baa",
+    documentSlug: "hipaa-baa",
     title: "HIPAA Business Associate Agreement",
+    galleryLabel: "HIPAA Business Associate Agreement",
+    description:
+      "The BAA a covered entity signs alongside the services agreement, covering PHI use, " +
+      "safeguards, breach reporting and subcontractors.",
     variables: {
       breach_notice_days: "30",
       cure_period_days: "30",
@@ -236,7 +346,12 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
     slug: "website-terms",
     kind: "website-terms",
+    documentSlug: "website-terms",
     title: "Website Terms of Use",
+    galleryLabel: "Website Terms of Use",
+    description:
+      "For the case where there is no client to sign: continued use of the site is the " +
+      "acceptance, so this one carries no signature block.",
     variables: {
       // A default to edit, not a rule: the number of days' notice before a
       // material change takes effect.
@@ -248,4 +363,23 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
 
 export function starterTemplate(slug: string): StarterTemplate | null {
   return STARTER_TEMPLATES.find((t) => t.slug === slug) ?? null;
+}
+
+/**
+ * The starters still offerable, given the document slugs an install already
+ * has (GH #42 item E).
+ *
+ * PER DOCUMENT SLUG, which is the whole subtlety now that two starters share
+ * the `msa` kind: importing one MSA must not take the other off the shelf,
+ * and an already-imported starter must not be offered again because
+ * createDocument refuses a duplicate slug and the operator would only get a
+ * conflict message. Keyed on `documentSlug` rather than the registry id,
+ * because the document slug is the thing that can actually collide.
+ *
+ * A function here rather than a filter inline on the page so that it can be
+ * asserted directly — the page then has no starter logic left in it at all.
+ */
+export function importableStarters(existingDocumentSlugs: Iterable<string>): StarterTemplate[] {
+  const taken = new Set(existingDocumentSlugs);
+  return STARTER_TEMPLATES.filter((t) => !taken.has(t.documentSlug));
 }

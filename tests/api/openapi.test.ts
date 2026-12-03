@@ -11,6 +11,7 @@ import path from "node:path";
 
 import { buildOpenApiDocument } from "../../src/lib/api/openapi";
 import { IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
+import { serializeDocument } from "../../src/lib/api/serializers";
 
 const doc = buildOpenApiDocument("https://msa.example.com") as {
   openapi: string;
@@ -102,6 +103,34 @@ test("spec paths and route files pin each other, both directions", () => {
     if (file.includes("openapi.json")) continue;
     assert.ok(specFiles.has(file), `route file ${file} is not documented in the OpenAPI spec`);
   }
+});
+
+test("the Document schema describes exactly what serializeDocument emits", () => {
+  // SHA-5853 / GH #42. `retiredAt` was added to the serializer because an
+  // integration could not otherwise tell a superseded MSA from the one in
+  // force; the spec is what tells it the field exists. The two are hand-kept
+  // in different files, so this pins them to each other in both directions:
+  // a field emitted but undescribed is an undocumented contract, and a field
+  // described but not emitted is a promise the install does not keep.
+  const emitted = serializeDocument(
+    { slug: "msa", title: "Managed Services Agreement", kind: "msa", retiredAt: null },
+    1,
+  );
+  const described = doc.components.schemas.Document as {
+    properties: Record<string, unknown>;
+  };
+  assert.deepEqual(Object.keys(emitted).sort(), Object.keys(described.properties).sort());
+  assert.ok("retiredAt" in emitted, "serializeDocument dropped retiredAt");
+
+  // `versions` is the documented OPTIONAL half, emitted only when the caller
+  // asked for it, so it is absent above and present here.
+  const withVersions = serializeDocument(
+    { slug: "msa", title: "Managed Services Agreement", kind: "msa", retiredAt: new Date(0) },
+    1,
+    [],
+  );
+  assert.equal(withVersions.retiredAt, "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(Object.keys(withVersions).filter((k) => !(k in emitted)), ["versions"]);
 });
 
 test("the published Idempotency-Key maxLength is the enforced limit, not a copy", () => {

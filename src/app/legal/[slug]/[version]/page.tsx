@@ -45,10 +45,29 @@ export default async function LegalVersionPage({
       <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
       <p className="text-sm">
         <Link href={`/legal/${doc.slug}`} className="text-blue-700">
-          ← Current version
+          {/* "Current version" is a lie once the agreement has been
+              superseded (SHA-5853 / GH #42): the page it points at is the
+              last version of a retired agreement, not what is in force. */}
+          {doc.retiredAt === null ? "← Current version" : "← Latest version of this agreement"}
         </Link>
       </p>
       <h1 className="mt-2 text-2xl font-bold">{doc.title}</h1>
+      {/* Superseded, said on the version page too. A client who accepted this
+          exact version may well have bookmarked THIS url rather than the
+          document's, so the banner cannot live only one level up. */}
+      {doc.retiredAt !== null ? (
+        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">This agreement has been superseded.</p>
+          <p className="mt-1">
+            This version stays published and citable — it is what was in force when it was
+            accepted. For the agreement currently in force, see{" "}
+            <Link href="/legal" className="underline">
+              all agreements
+            </Link>
+            .
+          </p>
+        </div>
+      ) : null}
       <p className="mt-1 text-sm text-slate-500">
         v{ver.version}
         {ver.publishedAt ? ` · effective ${ver.publishedAt.toISOString().slice(0, 10)}` : ""}

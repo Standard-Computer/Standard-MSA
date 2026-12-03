@@ -79,6 +79,24 @@ model LegalDocument {
   slug      String                 @unique // e.g. "msa", "hipaa-baa"
   title     String
   kind      String                 @default("msa")
+  // SHA-5853 / GH #42: superseded, and when. An install may BUNDLE two MSA
+  // starters but may only have one MSA in force at a time, so publishing a
+  // second one retires the first — set here, in the same transaction as that
+  // publish (./src/lib/legal/authoring.ts's publishWithExclusivity).
+  //
+  // A DOCUMENT-level flag, deliberately, and the reason matters: retiring
+  // must not touch a published VERSION. publishedAt stays set and publicId
+  // stays exactly as issued, because a customer who accepted
+  // "msa-v2-20261101" must be able to cite that string forever (see the
+  // write-once note on publicId below). So a retired agreement keeps its
+  // whole published history and stays readable at /legal/{slug} and
+  // /legal/{slug}/{version}, labelled superseded; what changes is only that
+  // publishedDocuments() stops listing it as current.
+  //
+  // Null means in force. The way back is forward-only and explicit:
+  // publishing a new version of a retired document clears this in the same
+  // transaction, because /legal would then be serving it again.
+  retiredAt DateTime?
   createdAt DateTime               @default(now())
   updatedAt DateTime               @updatedAt
   versions  LegalDocumentVersion[]

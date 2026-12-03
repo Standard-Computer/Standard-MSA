@@ -92,8 +92,13 @@ Notes on `POST /sends`:
   exist; `delivery.error` says why mail didn't go (e.g. provider not
   configured) so your tool can deliver the link itself. Pass
   `"deliver": false` to skip the app's email on purpose.
-- `documentSlug` picks the document; omit it and the instance's `msa`
-  document (or its only published document) is used.
+- `documentSlug` picks the document; omit it and the install's `msa`-**kind**
+  document in force (or its only published document) is used. The default is
+  matched on kind, not on the slug `msa`, because a contributed MSA starter
+  imports under its own slug.
+- A **superseded** document cannot be sent: `documentSlug` naming one is a
+  `conflict` 409 that names the agreement in force, and nothing is created.
+  It stays readable at its own URL — see *One MSA in force at a time* below.
 - A draft version is never sent — publishing is explicit
   (`POST /documents/{slug}/versions/{version}/publish`, optionally with
   `{"sendUpdateNotices": true}` to notify holders of older versions —
@@ -110,7 +115,8 @@ curl -s -X POST -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
   -d '{"slug":"msa","title":"Master Service Agreement","kind":"msa"}' \
   "$BASE/documents"
-# -> 201 { "slug": "msa", "title": "…", "kind": "msa", "currentVersion": null }
+# -> 201 { "slug": "msa", "title": "…", "kind": "msa", "currentVersion": null,
+#          "retiredAt": null }
 
 # 2. Open its next DRAFT version with the contract body.
 curl -s -X POST -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" \
@@ -136,6 +142,69 @@ Rules the endpoints enforce (scope `documents:write`):
 - Published versions are immutable; changes mean a new version. Version
   numbers only count up.
 - A duplicate slug is a `conflict` 409.
+
+### One MSA in force at a time (GH #42)
+
+An install may have several MSA *starters* available, but only one published
+`msa`-kind document in force — two current master agreements is two answers
+to "what did I agree to". Publishing a second one therefore needs the
+decision stated explicitly:
+
+```sh
+# Another MSA is already published -> nothing happens.
+curl -s -X POST -H "$AUTH" "$BASE/documents/master-service-agreement/versions/1/publish"
+# -> 409 { "error": { "code": "conflict",
+#            "message": "“Managed Services Agreement” (/legal/msa) is the MSA currently in force…",
+#            "details": [ { "path": "retirePrevious", "message": "Set retirePrevious: true…" } ] } }
+
+# Say so, and the previous one is retired in the SAME transaction.
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"retirePrevious":true}' \
+  "$BASE/documents/master-service-agreement/versions/1/publish"
+# -> 200 { …, "retired": { "slug": "msa", "title": "Managed Services Agreement" } }
+```
+
+- Without `retirePrevious`, the 409 writes **nothing** — the draft stays a
+  draft and the agreement in force stays in force. `error.details[0].path`
+  is `retirePrevious`, so a tool can branch on it and retry.
+- `retired` on a 200 names what was superseded, or is `null` when nothing
+  was. Passing `retirePrevious` when there is no conflict retires nothing.
+- Retiring is **not** unpublishing. The superseded document keeps its
+  `publishedAt` and its citable `publicId`, keeps its whole version history,
+  and stays readable at `/legal/{slug}` and `/legal/{slug}/{version}`
+  labelled superseded — a client who accepted it can still cite and download
+  it. What changes is that it no longer appears in the in-force list
+  (`/legal`, the embed and the send picker), and that it can no longer be
+  offered for a new signature: `POST /sends` naming it is a `conflict` 409.
+- `GET /documents` is the operator's **full inventory**, not an in-force
+  list — it lists drafts too — so a superseded document still appears there.
+  What tells the two apart is **`retiredAt`** on every document object: an
+  ISO timestamp when the document has been superseded, `null` when it is in
+  force. It is the field to read after a publish 409 to confirm the outcome,
+  and the one to filter on when you want only what an install stands behind:
+
+  ```sh
+  curl -s -H "$AUTH" "$BASE/documents" \
+    | jq '[.documents[] | select(.kind == "msa" and .retiredAt == null)]'
+  # -> exactly one object: the master agreement in force.
+  ```
+- The rule is **per kind**, and today only `msa` has it. Publishing a
+  `hipaa-baa` or `website-terms` retires nothing, two BAAs can be in force at
+  once, and a new version of the *same* MSA is an ordinary publish.
+- Republishing an already-published version stays an idempotent no-op and
+  retires nothing, whatever `retirePrevious` says.
+- The same rule governs the `/documents` operator screen, which asks for a
+  confirmation naming the agreement in force. Both doors that can publish —
+  that screen and this endpoint — go through the one check, so neither skips
+  it; the difference is only how the decision is expressed, a confirmation on
+  one and `retirePrevious` on the other.
+- Both doors that can **send** refuse a superseded agreement as well — this
+  endpoint with the 409 above, and the `/sends/new` operator form with a
+  refusal naming the same agreement in force. Both read it through the one
+  helper, so they cannot disagree about what is current. A send already
+  created against an agreement that was later superseded stays acceptable:
+  whether publishing a new MSA revokes outstanding offers of the old one is a
+  product decision, not a consequence of this rule.
 
 ## Webhooks
 

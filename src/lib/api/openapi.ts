@@ -276,16 +276,26 @@ export function buildOpenApiDocument(baseUrl: string): Record<string, unknown> {
                   document: ref("Document"),
                   version: ref("DocumentVersion"),
                   alreadyPublished: { type: "boolean" },
+                  retired: {
+                    type: ["object", "null"],
+                    description:
+                      "The document this publish superseded, when `retirePrevious` caused one to be retired. Null when nothing was retired.",
+                    properties: { slug: { type: "string" }, title: { type: "string" } },
+                  },
                   notices: {
                     type: ["object", "null"],
                     properties: { ok: { type: "boolean" }, notified: { type: "integer" }, skipped: { type: "integer" }, error: { type: ["string", "null"] } },
                   },
                 },
-                required: ["document", "version", "alreadyPublished"],
+                required: ["document", "version", "alreadyPublished", "retired"],
               },
               "Published (idempotent: publishing a published version is a no-op).",
             ),
             "404": jsonBody(ref("Error"), "No such document or version."),
+            "409": jsonBody(
+              ref("Error"),
+              "Another agreement of a kind that only one of may be in force is already published (today: msa). Nothing was published. Retry with `retirePrevious: true` to supersede it; `error.details[0].path` is `retirePrevious` and the message names the conflicting document.",
+            ),
           },
         }),
       },

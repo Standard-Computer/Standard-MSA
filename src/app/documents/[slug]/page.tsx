@@ -16,10 +16,10 @@ export default async function DocumentPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ ok?: string; msg?: string }>;
+  searchParams: Promise<{ ok?: string; msg?: string; retire?: string; versionId?: string }>;
 }) {
   const { slug } = await params;
-  const { ok, msg } = await searchParams;
+  const { ok, msg, retire, versionId } = await searchParams;
   await requireOperator(`/documents/${slug}`);
   const doc = await prisma.legalDocument.findUnique({
     where: { slug },
@@ -29,6 +29,12 @@ export default async function DocumentPage({
 
   const draft = openDraft(doc.versions);
   const published = doc.versions.filter((v) => v.publishedAt !== null);
+  // The version the ?retire= confirm would publish. Re-resolved from the
+  // document's OWN versions rather than trusted from the query string, and
+  // still a draft: a stale or hand-edited link cannot aim the confirm at
+  // another document's version or re-publish a published one.
+  const confirmable =
+    doc.versions.find((v) => String(v.id) === versionId && v.publishedAt === null) ?? null;
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-12">
@@ -58,10 +64,35 @@ export default async function DocumentPage({
       {msg ? (
         <div
           className={`mt-4 rounded-lg border p-3 text-sm ${
-            ok === "1" ? "border-green-300 bg-green-50" : "border-red-300 bg-red-50"
+            ok === "1"
+              ? "border-green-300 bg-green-50"
+              : retire
+                ? "border-amber-300 bg-amber-50"
+                : "border-red-300 bg-red-50"
           }`}
         >
           {msg}
+          {/* THE ONE-ACTIVE-MSA CONFIRM (SHA-5853 / GH #42). publishDraftAction
+              refused and sent the operator here naming the agreement in force;
+              this is the same publish re-submitted with the decision attached.
+              Nothing has been written at this point — the refusal wrote
+              nothing — so navigating away leaves both agreements as they were. */}
+          {retire && confirmable ? (
+            <form action={publishDraftAction} className="mt-3 flex items-center gap-3">
+              <input type="hidden" name="slug" value={doc.slug} />
+              <input type="hidden" name="versionId" value={confirmable.id} />
+              <input type="hidden" name="retirePrevious" value="1" />
+              <button
+                type="submit"
+                className="rounded-md bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800"
+              >
+                Publish v{confirmable.version} and supersede {retire}
+              </button>
+              <Link href={`/documents/${doc.slug}`} className="text-sm text-slate-600">
+                Cancel
+              </Link>
+            </form>
+          ) : null}
         </div>
       ) : null}
 

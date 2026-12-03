@@ -10,7 +10,12 @@
 
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { createDocument, createDraft, markPublished, updateDraft } from "@/lib/legal/authoring";
+import {
+  createDocument,
+  createDraft,
+  publishWithExclusivity,
+  updateDraft,
+} from "@/lib/legal/authoring";
 import { parseVersionDefaults } from "@/lib/legal/variables";
 import { starterTemplate } from "@/lib/legal/templates";
 import { requireOperator } from "@/lib/auth/page";
@@ -73,20 +78,25 @@ export async function importTemplateAction(formData: FormData): Promise<void> {
   await requireOperator("/documents");
   const template = starterTemplate(text(formData, "template"));
   if (!template) finish("/documents", false, "Unknown template.");
+  // `documentSlug`/`title`, NOT the registry id (SHA-5853 / GH #42). The id
+  // names the entry in the picker and may name the firm that contributed it;
+  // these two become the document's public URL and its <h1>, and this is the
+  // only place they are set — there is no later operator edit for either —
+  // so taking the id here would publish the contributor's brand.
   const created = await createDocument({
-    slug: template.slug,
+    slug: template.documentSlug,
     title: template.title,
     kind: template.kind,
   });
   if (!created.ok) finish("/documents", false, created.message);
-  const draft = await createDraft(template.slug, {
+  const draft = await createDraft(template.documentSlug, {
     bodyMarkdown: template.bodyMarkdown,
     variables: template.variables,
     changelog: "Imported starter template — review with your own counsel before publishing.",
   });
   if (!draft.ok) finish("/documents", false, draft.message);
   finish(
-    `/documents/${template.slug}/draft`,
+    `/documents/${template.documentSlug}/draft`,
     true,
     "Template imported as a draft. It is an example, not legal advice — review it with your own counsel, then publish.",
   );
@@ -146,12 +156,32 @@ export async function publishDraftAction(formData: FormData): Promise<void> {
   if (!version || version.documentId !== document.id) {
     finish(`/documents/${slug}`, false, "No such version on this document.");
   }
-  const { version: published, alreadyPublished } = await markPublished(document, version);
+
+  // SHA-5853 / GH #42: one agreement of a kind in force at a time. The
+  // operator CONFIRMS rather than being refused — publishing a replacement
+  // MSA is a thing they are entitled to do, and the confirm exists so that
+  // retiring the old one is a decision they took rather than a side effect
+  // they discover on /legal. The confirm round-trips as a hidden field on
+  // the second form, which the page renders when it sees ?retire=.
+  const retirePrevious = text(formData, "retirePrevious") === "1";
+  const result = await publishWithExclusivity(document, version, { retirePrevious });
+  if (!result.ok) {
+    redirect(
+      `/documents/${slug}?retire=${encodeURIComponent(result.conflict.slug)}` +
+        `&versionId=${version.id}&msg=${encodeURIComponent(result.message)}`,
+    );
+  }
+
+  const retired = result.retired;
   finish(
     `/documents/${slug}`,
     true,
-    alreadyPublished
-      ? `v${published.version} was already published.`
-      : `v${published.version} is published and live at /legal/${slug}. Nobody was emailed — to tell prior recipients, use Sends → Update notices.`,
+    result.alreadyPublished
+      ? `v${result.version.version} was already published.`
+      : `v${result.version.version} is published and live at /legal/${slug}.` +
+          (retired
+            ? ` “${retired.title}” is now superseded and no longer listed at /legal, but stays readable at /legal/${retired.slug}.`
+            : "") +
+          " Nobody was emailed — to tell prior recipients, use Sends → Update notices.",
   );
 }

@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db";
 import { validateRecipientInput, type RecipientInput } from "@/lib/sends/fields";
 import { dispatchSend } from "@/lib/sends/msaEmail";
 import { createSend, sendById } from "@/lib/sends/sends";
+import { activeConflict } from "@/lib/legal/authoring";
 import { requireOperator } from "@/lib/auth/page";
 
 // AUTH (SHA-3047): every action here calls requireOperator() first. A server
@@ -52,10 +53,32 @@ export async function createAndSendAction(formData: FormData): Promise<void> {
   }
   const version = await prisma.legalDocumentVersion.findUnique({
     where: { id: documentVersionId },
+    include: { document: true },
   });
   if (!version || version.publishedAt === null) {
     // Only published versions may be sent: a draft is not an offer.
     finish("/sends/new", false, "That document version is not published.");
+  }
+  // A SUPERSEDED agreement is readable, not sendable — the same refusal
+  // POST /api/v1/sends makes, for the same reason: a send is a live signature
+  // URL, so creating one would produce a NEW acceptance of a contract this
+  // install has already replaced. `createSend()` is a bare write with no
+  // document-level guard, so this rule lives in its callers and has to live
+  // in BOTH of them. The picker reads publishedDocuments() and never offers a
+  // retired version, but per the AUTH note above a server action is a POST
+  // endpoint, so a superseded version id can be posted to it directly.
+  if (version.document.retiredAt !== null) {
+    // Through activeConflict(), not a lookup of its own, so this door and the
+    // API's cannot disagree about which agreement is currently in force.
+    const inForce = await activeConflict(version.document);
+    finish(
+      "/sends/new",
+      false,
+      `“${version.document.title}” has been superseded and cannot be sent for signature. ` +
+        (inForce
+          ? `“${inForce.title}” is the ${inForce.kind.toUpperCase()} currently in force.`
+          : `No ${version.document.kind.toUpperCase()} is currently in force; publish one first.`),
+    );
   }
 
   const validation = validateRecipientInput(recipientFrom(formData));
