@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { renderEmbedBody } from "@/lib/legal/embedDocument";
 import { parseVersionDefaults, renderLegalBody } from "@/lib/legal/variables";
@@ -61,8 +62,15 @@ export async function renderSendDocument(
   send: SendWithTrail,
   options: RenderSendOptions = {},
 ): Promise<RenderedSend> {
-  const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
-  const msp = mspValuesFrom(identity);
+  const [identity, deployBase] = await Promise.all([
+    prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } }),
+    // A send is rendered from a request (the reading page, the accept
+    // action) but also re-rendered when one is frozen, so the origin is
+    // resolved through the helper that tolerates no request scope and
+    // falls back to APP_BASE_URL (SHA-5805).
+    pageOrigin(),
+  ]);
+  const msp = mspValuesFrom(identity, deployBase);
   const version = send.documentVersion;
 
   const acceptedAt = options.acceptedAt ?? send.acceptedAt;

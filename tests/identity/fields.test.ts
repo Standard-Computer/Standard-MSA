@@ -20,6 +20,9 @@ const VALID: MspIdentityInput = {
   ownerName: "Sean Kubin",
   email: "alerts@standardcomputer.com",
   phone: "555-0100",
+  supportEmail: "help@standardcomputer.com",
+  supportHours: "Mon-Fri 8am-5pm Central",
+  legalUrl: "https://www.standardcomputer.com/legal",
   website: "https://www.standardcomputer.com",
   venueState: "Lonoke County, AR",
   venueCountry: "USA",
@@ -111,5 +114,83 @@ test("phone is trimmed at the boundary like every other field", () => {
 test("no format validation on phone: real numbers are not all one shape", () => {
   for (const phone of ["+44 20 7946 0958", "(555) 010-0100 x2", "555.0100", "call the on-call line"]) {
     assert.deepEqual(validateIdentityInput({ ...VALID, phone }), {}, `${phone} must be accepted`);
+  }
+});
+
+// ── Support contact + legal URL (SHA-5805 / GH #35 A3) ─────────────────────
+
+const NEW_FIELDS = ["supportEmail", "supportHours", "legalUrl"] as const;
+
+test("all three new fields are OPTIONAL — an existing install keeps saving", () => {
+  // THE RULE THAT MUST NOT BEND. Making any of these required would break a
+  // re-run of this form on every install that predates them, and the public
+  // surfaces are built to show a labelled blank instead.
+  assert.deepEqual(
+    validateIdentityInput({ ...VALID, supportEmail: "", supportHours: "", legalUrl: "" }),
+    {},
+  );
+  // …and they must not appear among the errors for a wholly empty form.
+  const emptyErrors = validateIdentityInput(EMPTY_IDENTITY_INPUT);
+  for (const field of NEW_FIELDS) {
+    assert.ok(!(field in emptyErrors), `${field} must never be required`);
+  }
+});
+
+test("each new field is in the shared label map, so every surface shows it", () => {
+  // /settings/identity and the re-run diff both enumerate this map; a field
+  // missing from it is a field that silently does not appear anywhere.
+  for (const field of NEW_FIELDS) {
+    assert.ok(IDENTITY_FIELD_LABELS[field], `${field} needs a label`);
+    assert.ok(field in EMPTY_IDENTITY_INPUT, `${field} needs an empty default`);
+    assert.equal(EMPTY_IDENTITY_INPUT[field], "");
+  }
+  // The support address must not be LABELLED as the notification one, or an
+  // operator fills the wrong box and the agreement cites the alerts inbox.
+  assert.notEqual(IDENTITY_FIELD_LABELS.supportEmail, IDENTITY_FIELD_LABELS.email);
+});
+
+test("each new field is trimmed at the boundary like every other", () => {
+  const n = normalizeIdentityInput({
+    ...VALID,
+    supportEmail: "  help@example.com  ",
+    supportHours: "  Mon-Fri 9-5 Pacific  ",
+    legalUrl: "  https://example.com/legal  ",
+  });
+  assert.equal(n.supportEmail, "help@example.com");
+  assert.equal(n.supportHours, "Mon-Fri 9-5 Pacific");
+  assert.equal(n.legalUrl, "https://example.com/legal");
+});
+
+test("a non-empty support email must still parse as one", () => {
+  assert.ok(validateIdentityInput({ ...VALID, supportEmail: "nope" }).supportEmail);
+  assert.ok(validateIdentityInput({ ...VALID, supportEmail: "two@at@signs.com" }).supportEmail);
+  assert.deepEqual(validateIdentityInput({ ...VALID, supportEmail: "a@b.co" }), {});
+});
+
+test("a non-empty legal URL must be an absolute http(s) URL", () => {
+  assert.ok(validateIdentityInput({ ...VALID, legalUrl: "example.com/legal" }).legalUrl);
+  assert.ok(validateIdentityInput({ ...VALID, legalUrl: "ftp://example.com" }).legalUrl);
+  assert.ok(validateIdentityInput({ ...VALID, legalUrl: "/legal" }).legalUrl);
+  assert.deepEqual(validateIdentityInput({ ...VALID, legalUrl: "https://a.example/legal" }), {});
+});
+
+test("support hours may not carry a brace — it renders into contract prose", () => {
+  // The sta9063 defect, on the new field: "{{msp_name}}" typed in here would
+  // recurse a token into a signed agreement. Same three checks as a venue
+  // value, because it is the same kind of value — free text that ends up in
+  // rendered prose.
+  assert.match(validateIdentityInput({ ...VALID, supportHours: "9-5 {{tz}}" }).supportHours ?? "", /brace/);
+  assert.ok(validateIdentityInput({ ...VALID, supportHours: "Mon\nFri" }).supportHours);
+  assert.ok(validateIdentityInput({ ...VALID, supportHours: "9-5" }).supportHours);
+});
+
+test("support hours accepts the real shapes operators write, timezone included", () => {
+  for (const hours of [
+    "Monday-Friday 9am-6pm Pacific, excluding public holidays",
+    "24/7",
+    "Mon-Fri 08:00-18:00 Europe/London; on-call outside those hours",
+    "Business hours (GMT+2)",
+  ]) {
+    assert.deepEqual(validateIdentityInput({ ...VALID, supportHours: hours }), {}, `${hours} must be accepted`);
   }
 });

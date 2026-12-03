@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { publishedVersion } from "@/lib/legal/documents";
 import { renderEmbedBody, embedCss } from "@/lib/legal/embedDocument";
 import { legalSettings } from "@/lib/legal/settings";
+import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { renderLegalBody, parseVersionDefaults } from "@/lib/legal/variables";
 import { recordPageVisit } from "@/lib/visits/record";
@@ -26,11 +27,13 @@ export default async function LegalVersionPage({
   if (!found) notFound();
   const { doc, ver } = found;
 
-  const [settings, identity] = await Promise.all([
+  const [settings, identity, deployBase] = await Promise.all([
     legalSettings(),
     prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } }),
+    // The {{msp_legal_url}} fallback: this deploy's own /legal (SHA-5805).
+    pageOrigin(),
   ]);
-  const msp = mspValuesFrom(identity);
+  const msp = mspValuesFrom(identity, deployBase);
   const html = renderEmbedBody(
     renderLegalBody(ver.bodyMarkdown, "public", msp, parseVersionDefaults(ver.variablesJson)),
   );

@@ -34,6 +34,22 @@ export type MspValues = {
   mspEmail: string | null;
   /** SHA-4708: MspIdentity.phone, backing {{msp_phone}}. */
   mspPhone: string | null;
+  /**
+   * SHA-5805: MspIdentity.supportEmail, backing {{msp_support_email}}.
+   *
+   * Separate from `mspEmail` on purpose. `mspEmail` is the NOTIFICATION
+   * address (liveness alerts, C3); this is the address an agreement tells a
+   * client to write to. They are frequently different inboxes, and a body
+   * that asks for support must never print the alerting one.
+   */
+  mspSupportEmail: string | null;
+  /** SHA-5805: MspIdentity.supportHours, backing {{msp_support_hours}}.
+   *  Free text, timezone included by the operator — never defaulted here. */
+  mspSupportHours: string | null;
+  /** SHA-5805: the resolved {{msp_legal_url}} — the stored field, else the
+   *  deploy's own /legal, else null. Resolved by the caller
+   *  (mspValuesFrom in ./embedAssemble.ts), never guessed here. */
+  mspLegalUrl: string | null;
   mspWebsite: string | null;
   venue: string | null;
 };
@@ -42,15 +58,47 @@ export type MspValues = {
  * The public-mode wording for recipient/acceptance-sourced variables.
  * Generic on purpose: the public surface describes the offer to ANY client,
  * so "the Client" is the honest value, not a blank.
+ *
+ * EVERY ENTRY SAYS SOMETHING DIFFERENT, and that is a correctness rule
+ * rather than a style preference. ShadowPSA's STA-9105 gave all four parts
+ * of the client address the one phrase and published
+ *
+ *   "of Customer address on file, Customer address on file, Customer
+ *    address on file Customer address on file"
+ *
+ * on a live page. Each part therefore names WHICH part of the address it
+ * stands for, so a body that does assemble them reads as prose. The other
+ * half of that lesson belongs to the body rather than to this table: name
+ * the full address once, in the signature block, and never place an optional
+ * token where an empty value strands its punctuation (the same defect left a
+ * stray " ," in front of an empty d/b/a).
+ *
+ * EXPORTED so tests/legal/debrand.test.ts can enumerate the table and hold
+ * every entry to that rule, rather than carrying its own copy of the token
+ * list that would quietly go stale the next time one is added. (The same
+ * export is what src/lib/identity/headerPreview.ts's SHA-3012 note asks for,
+ * so its hand-copied phrases could be derived from here; that is a separate
+ * change and is not done by this one.)
  */
-const GENERIC_PUBLIC: Record<string, string> = {
+export const GENERIC_PUBLIC: Record<string, string> = {
   client_name: "the Client",
   client_legal_name: "the Client",
   client_company: "the Client",
   client_address: "the Client's address of record",
   client_email: "the Client's email address of record",
   client_phone: "the Client's phone number of record",
+  // SHA-5805 / GH #35: the tokens StandardMSA v2 uses that the generic set
+  // did not cover yet.
+  client_dba: "the Client's trading name of record",
+  client_city: "the city in the Client's address of record",
+  client_state: "the state or province in the Client's address of record",
+  client_zip: "the postal code in the Client's address of record",
   signer_name: "the Client's authorized signatory",
+  signer_title: "the authorized signatory's title",
+  signer_email: "the authorized signatory's email address of record",
+  // Not client-identifying in itself, but it is recipient-sourced: a public
+  // page is not about one quote, so it names the class of document instead.
+  quote_number: "the applicable quote or order form",
   accepted_date: "the date of acceptance",
   effective_date: "the date of acceptance",
 };
@@ -78,6 +126,19 @@ function mspTokenValue(key: string, msp: MspValues): string | null {
       // print an email address instead. That rule belongs to the intro and
       // lives in ./intro.ts (introPhoneValue).
       return msp.mspPhone;
+    // SHA-5805. All three are plain pass-throughs, like msp_address and
+    // msp_phone above: the field, or fall through to the labelled blank.
+    // No cross-field fallback, for msp_phone's reason exactly —
+    // msp_support_email must NEVER quietly print mspEmail, which is the
+    // liveness-alert inbox and not an address a client was told to use.
+    case "msp_support_email":
+      return msp.mspSupportEmail;
+    case "msp_support_hours":
+      return msp.mspSupportHours;
+    case "msp_legal_url":
+      // Already resolved by the caller (stored field → deploy's own /legal →
+      // null). Nothing is derived here, so no render path can invent a URL.
+      return msp.mspLegalUrl;
     case "msp_website":
       return msp.mspWebsite;
     case "venue":

@@ -28,6 +28,34 @@ export type MspIdentityInput = {
    * wrong more often than the typo it caught.
    */
   phone: string;
+  /**
+   * Support address, backing {{msp_support_email}} (SHA-5805).
+   *
+   * OPTIONAL, and deliberately NOT the same field as `email`: that one is
+   * where this tool sends the operator alerts, and an agreement that tells a
+   * client to write to the alerting inbox is wrong. Validated as an address
+   * only when non-empty — a blank one renders its labelled blank, which is
+   * how the gap stays visible.
+   */
+  supportEmail: string;
+  /**
+   * Support hours, backing {{msp_support_hours}} (SHA-5805).
+   *
+   * Free text, because "Mon-Fri 9-6 Pacific", "24/7" and "business hours,
+   * on-call out of hours" are all true answers. The operator supplies the
+   * TIMEZONE as part of it; nothing here defaults to one, since a zone this
+   * repo picked would be a term in somebody else's contract.
+   */
+  supportHours: string;
+  /**
+   * The absolute public URL where this install publishes its agreements,
+   * backing {{msp_legal_url}} (SHA-5805).
+   *
+   * OPTIONAL: left blank, the token resolves to this deploy's own /legal
+   * (src/lib/legal/embedAssemble.ts). Set it when the agreements are read on
+   * the MSP's own site via the embed, which is the usual case.
+   */
+  legalUrl: string;
   /** Public website; also where the /legal embed will live. */
   website: string;
   /** Governing-law venue, part 1: state or province. */
@@ -43,6 +71,9 @@ export const EMPTY_IDENTITY_INPUT: MspIdentityInput = {
   ownerName: "",
   email: "",
   phone: "",
+  supportEmail: "",
+  supportHours: "",
+  legalUrl: "",
   website: "",
   venueState: "",
   venueCountry: "",
@@ -57,6 +88,9 @@ export const IDENTITY_FIELD_LABELS: Record<keyof MspIdentityInput, string> = {
   ownerName: "Owner / CEO",
   email: "Notification email",
   phone: "Phone",
+  supportEmail: "Support email",
+  supportHours: "Support hours",
+  legalUrl: "Public legal page URL",
   website: "Website",
   venueState: "Venue state/province",
   venueCountry: "Venue country",
@@ -80,11 +114,17 @@ export function composeVenue(venueState: string, venueCountry: string): string {
  * a token into the rendered contract, and doubled braces were the exact
  * mistake sta9063 §2 documents. Control characters and newlines would break
  * the one-line venue clause.
+ *
+ * SHA-5805 reuses it unchanged for `supportHours`, which is the other
+ * single-line free-text field that renders straight into contract prose. The
+ * brace message therefore names "the agreement" rather than the jurisdiction
+ * clause specifically — the rule was never about venue, it was about any
+ * value that lands in rendered prose, and the caller prefixes the field name.
  */
 export function venueValueProblems(value: string): string[] {
   const problems: string[] = [];
   if (/[{}]/.test(value)) {
-    problems.push("must not contain braces — a brace would render into the jurisdiction clause verbatim");
+    problems.push("must not contain braces — a brace would render into the agreement verbatim");
   }
   if (/[\n\r\t]/.test(value)) {
     problems.push("must be a single line");
@@ -127,6 +167,11 @@ export type IdentityFieldErrors = Partial<Record<keyof MspIdentityInput, string>
  * may be left blank — the header preview renders their labeled blank, which
  * is how the gap stays visible (the variables.ts "show the hole" posture),
  * and the public intro elides its contact clause entirely.
+ *
+ * SHA-5805's three are optional on the same precedent, and NOTHING here may
+ * ever become required: an existing install re-submitting this form must
+ * keep saving. What they do get is format checking WHEN NON-EMPTY, because
+ * all three render into contract prose — see the brace note below.
  */
 export function validateIdentityInput(input: MspIdentityInput): IdentityFieldErrors {
   const errors: IdentityFieldErrors = {};
@@ -144,6 +189,28 @@ export function validateIdentityInput(input: MspIdentityInput): IdentityFieldErr
     errors.website = "Website is required.";
   } else if (!isValidWebsiteUrl(input.website)) {
     errors.website = "Enter an absolute http(s) URL, e.g. https://example.com.";
+  }
+
+  // SHA-5805. Optional, so a blank is never an error — but a non-empty value
+  // that cannot be what it claims to be is caught here rather than printed
+  // into an agreement.
+  if (input.supportEmail.trim() !== "" && !isValidEmail(input.supportEmail)) {
+    errors.supportEmail = "That does not parse as an email address.";
+  }
+
+  if (input.legalUrl.trim() !== "" && !isValidWebsiteUrl(input.legalUrl)) {
+    errors.legalUrl = "Enter an absolute http(s) URL, e.g. https://example.com/legal.";
+  }
+
+  // Free text, but not ARBITRARY text: this one renders into contract prose,
+  // so it is held to the same three rules as a venue value. A brace is the
+  // reason — "{{msp_name}}" typed into support hours would recurse a token
+  // into a signed agreement, which is sta9063's defect exactly.
+  if (input.supportHours.trim() !== "") {
+    const problems = venueValueProblems(input.supportHours);
+    if (problems.length > 0) {
+      errors.supportHours = `Support hours ${problems.join("; ")}.`;
+    }
   }
 
   for (const key of ["venueState", "venueCountry"] as const) {
@@ -173,6 +240,9 @@ export function normalizeIdentityInput(input: MspIdentityInput): MspIdentityInpu
     ownerName: input.ownerName.trim(),
     email: input.email.trim(),
     phone: input.phone.trim(),
+    supportEmail: input.supportEmail.trim(),
+    supportHours: input.supportHours.trim(),
+    legalUrl: input.legalUrl.trim(),
     website: input.website.trim(),
     venueState: input.venueState.trim(),
     venueCountry: input.venueCountry.trim(),

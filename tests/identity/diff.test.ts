@@ -11,6 +11,9 @@ const BASE = {
   ownerName: "Sean Kubin",
   email: "alerts@standardcomputer.com",
   phone: "555-0100",
+  supportEmail: "help@standardcomputer.com",
+  supportHours: "Mon-Fri 8am-5pm Central",
+  legalUrl: "https://www.standardcomputer.com/legal",
   website: "https://www.standardcomputer.com",
   venueState: "Lonoke County, AR",
   venueCountry: "USA",
@@ -38,6 +41,10 @@ test("each changed field is reported with label, before and after", () => {
 
 test("first run: every filled field reads as blank -> value", () => {
   const changes = identityChanges(EMPTY_IDENTITY_INPUT, BASE);
-  assert.equal(changes.length, 9);
+  // 12 = the 9 original fields + SHA-5805's supportEmail, supportHours and
+  // legalUrl, all of which BASE fills. Kept a literal on purpose: it is what
+  // goes stale, loudly, if a field is ever added to the form without the
+  // re-run diff being thought about.
+  assert.equal(changes.length, 12);
   assert.ok(changes.every((c) => c.before === "" && c.after !== ""));
 });

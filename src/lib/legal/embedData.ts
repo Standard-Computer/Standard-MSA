@@ -17,5 +17,8 @@ export async function embedData(baseUrl: string): Promise<EmbedData> {
     prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } }),
     publishedDocuments(),
   ]);
-  return assembleEmbedData(baseUrl, published, settings, mspValuesFrom(identity));
+  // `baseUrl` is this request's own origin, so it is also the deploy base
+  // {{msp_legal_url}} falls back to when the operator stored no explicit
+  // legal URL (SHA-5805).
+  return assembleEmbedData(baseUrl, published, settings, mspValuesFrom(identity, baseUrl));
 }

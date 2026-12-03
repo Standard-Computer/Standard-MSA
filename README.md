@@ -28,8 +28,19 @@ it runs in production.
   examples, not legal advice** — have your own counsel review anything
   before you publish or send it.
 - **Onboarding wizard** — enter MSP identity once (name, legal name, address,
-  owner/CEO, website, venue for governing law); preview the contract header;
-  re-run any time. Skippable.
+  owner/CEO, website, support email, support hours, public legal page URL,
+  venue for governing law); preview the contract header; re-run any time.
+  Skippable, and every one of those fields except the name, legal name,
+  notification email, website and venue may be left blank.
+- **The bundled agreements brand themselves from those settings.** The
+  starter templates carry no branding of their own: the body is written in
+  `{{msp_*}}` tokens, so the MSA a fresh install publishes names *your*
+  company, *your* address, *your* support desk and *your* governing-law
+  venue. Nothing in this repo ships a default company name, support address
+  or legal URL — an unfilled field renders as a visible `[unset: …]` blank
+  rather than as somebody else's details. **The templates are still examples,
+  not legal advice** — have your own counsel review anything before you
+  publish or send it.
 - **Your website's `/legal`** — a copy-paste embed snippet serves your
   published documents on your own site, with a liveness monitor that emails
   you if the embed stops working, and a visitor log (timestamp, IP, region)
