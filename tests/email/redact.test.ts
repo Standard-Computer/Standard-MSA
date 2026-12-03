@@ -93,6 +93,47 @@ test("credential presence names the active source, last-4 and date — never the
   }
 });
 
+test("an UNREADABLE stored row says so and points at Clear, never 'set' (SHA-5828)", () => {
+  const savedAt = new Date("2026-12-03T16:04:05.000Z");
+  const unreadable = describeCredentialPresence({
+    stored: { last4: "0000", savedAt },
+    envSet: false,
+    unreadable: true,
+  });
+
+  // The defect this replaces: a row nothing can decrypt rendered as a cheerful
+  // `set · ••••0000 · saved …`, so the operator had no way to tell from the
+  // screen that the credential was dead.
+  assert.doesNotMatch(unreadable, /^set/, "it must not open by claiming the credential is set");
+  assert.match(unreadable, /UNREADABLE/);
+  assert.match(unreadable, /Clear it below/, "the recovery is named, and it is on this screen");
+
+  // The last-4 and the date survive: they are how an operator recognises WHICH
+  // credential to clear when more than one is stored.
+  assert.match(unreadable, /••••0000/);
+  assert.match(unreadable, /saved 2026-12-03/);
+  assert.doesNotMatch(unreadable, /\d+ chars/);
+
+  // `unreadable` is ignored with nothing stored — there is no row to fault, so
+  // the env fallback's own sentence must not be overwritten by this one.
+  assert.equal(
+    describeCredentialPresence({ envSet: true, unreadable: true }),
+    "set (from environment)",
+  );
+  assert.equal(describeCredentialPresence({ envSet: false, unreadable: true }), "not set");
+
+  // An env var set alongside an unreadable row does NOT mean env is in use:
+  // getEmailConfig() fails that provider closed rather than degrading to it,
+  // so the sentence must not claim the stored value is merely "ignored".
+  const withEnv = describeCredentialPresence({
+    stored: { last4: "0000", savedAt },
+    envSet: true,
+    unreadable: true,
+  });
+  assert.match(withEnv, /UNREADABLE/);
+  assert.doesNotMatch(withEnv, /environment value is ignored/);
+});
+
 test("secretsFrom collects every resolved secret, so no call site hand-lists them", () => {
   // The guardrail: a secret ADDED to ResolvedEmailConfig.secrets is redacted
   // at every call site without touching one of them, because they all pass

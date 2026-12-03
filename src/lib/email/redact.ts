@@ -95,7 +95,24 @@ export interface CredentialPresence {
   readonly stored?: { readonly last4: string; readonly savedAt: Date };
   /** Whether this provider's fallback env var is set. Never its value. */
   readonly envSet: boolean;
+  /**
+   * True when the stored row exists but this instance's key cannot decrypt it.
+   * Ignored unless `stored` is set — there is nothing to be unreadable about.
+   */
+  readonly unreadable?: boolean;
 }
+
+/**
+ * What an unreadable stored row says instead of a presence.
+ *
+ * Leads with the fault rather than appending it: the whole defect (SHA-5828)
+ * was a row nothing can use rendering as a cheerful `set · ••••1234 · saved …`,
+ * and an operator who reads "set" first has already stopped reading. It names
+ * Clear because that is the recovery, and Clear is on this same screen.
+ */
+export const CREDENTIAL_UNREADABLE_NOTE =
+  "stored but UNREADABLE — this instance's encryption key cannot decrypt it. " +
+  "Clear it below and re-paste it.";
 
 /**
  * The settings screen's presence sentence for one provider credential.
@@ -111,6 +128,9 @@ export function describeCredentialPresence(presence: CredentialPresence): string
     // ISO date: an operator-facing day with no locale dependence, so the
     // string is the same in a test, a screenshot and a support ticket.
     const saved = ` · saved ${savedAt.toISOString().slice(0, 10)}`;
+    // The last-4 and the date stay: they are how an operator recognises WHICH
+    // credential has gone unreadable before clearing it.
+    if (presence.unreadable) return `${CREDENTIAL_UNREADABLE_NOTE}${hint}${saved}`;
     const shadowed = presence.envSet ? " (the environment value is ignored)" : "";
     return `set${hint}${saved}${shadowed}`;
   }

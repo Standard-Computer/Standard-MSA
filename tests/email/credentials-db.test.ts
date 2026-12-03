@@ -74,7 +74,8 @@ test("first boot with no env key: the write generates and persists one", async (
   // The credential round-trips through the database, and the row holds
   // ciphertext rather than the value.
   const read = await credentials.readStoredSecrets();
-  assert.ok(read.ok);
+  assert.equal(read.storeError, undefined);
+  assert.equal(read.unreadable.size, 0, "nothing unreadable");
   assert.equal(read.secrets.smtp2goApiKey, STORED_KEY);
   const row = await prisma.emailCredential.findUniqueOrThrow({ where: { provider: "smtp2go" } });
   assert.ok(!JSON.stringify(row).includes(STORED_KEY), "no column holds the plaintext");
@@ -94,7 +95,8 @@ test("a second write does not mint a second key", async () => {
   // Both credentials coexist and both decrypt — an operator can keep two and
   // switch provider without re-pasting either.
   const read = await credentials.readStoredSecrets();
-  assert.ok(read.ok);
+  assert.equal(read.storeError, undefined);
+  assert.equal(read.unreadable.size, 0, "both rows decrypted");
   assert.equal(read.secrets.smtp2goApiKey, STORED_KEY);
   assert.equal(read.secrets.smtpPassword, STORED_PASSWORD);
 });
@@ -156,7 +158,8 @@ test("replace overwrites the row; last4 moves and the old value is gone", async 
 
   // The old value no longer resolves as the active secret.
   const read = await credentials.readStoredSecrets();
-  assert.ok(read.ok);
+  assert.equal(read.storeError, undefined);
+  assert.equal(read.unreadable.size, 0, "the replacement decrypts");
   assert.equal(read.secrets.smtp2goApiKey, replacement);
   assert.notEqual(read.secrets.smtp2goApiKey, STORED_KEY);
 });
@@ -187,7 +190,21 @@ test("clearing nothing is not an error and writes no audit row", async () => {
   assert.equal(await prisma.emailCredentialAudit.count(), 0, "nothing changed, so nothing audited");
 });
 
-test("a credential that no longer decrypts fails CLOSED, never to the env value", async () => {
+// ── The fail-closed PAIR (SHA-5828) ─────────────────────────────────────────
+//
+// One unreadable credential, two outcomes, and which one you get depends on a
+// single thing: whether the row belongs to the provider this instance is
+// actually sending with.
+//
+// Both halves are load-bearing and they pull in OPPOSITE directions, which is
+// why they are written as a pair rather than one test each. Scoping the
+// fail-closed too widely kills every send on the instance over a credential
+// nobody transmits (the SHA-5828 defect). Scoping it too narrowly — or
+// "fixing" it by letting the active provider degrade to its env var — is the
+// worse bug, because mail then goes out under a credential the screen does not
+// report as active. Delete either half and the other stops pinning anything.
+
+test("ACTIVE provider's credential no longer decrypts: fails CLOSED, never to the env value", async () => {
   await credentials.storeEmailCredential("smtp2go", STORED_KEY);
   // The operator sets an env key AFTER storing — the realistic way to lose
   // the key the ciphertext was written under.
@@ -195,15 +212,95 @@ test("a credential that no longer decrypts fails CLOSED, never to the env value"
   process.env.SMTP2GO_API_KEY = ENV_KEY;
 
   const read = await credentials.readStoredSecrets();
-  assert.equal(read.ok, false, "an undecryptable credential is a failure, not an absence");
-  assert.ok(!read.ok && read.reason.includes(appKey.APP_KEY_ENV_VAR));
+  assert.equal(read.storeError, undefined, "the STORE is fine; one row in it is not");
+  assert.equal(read.secrets.smtp2goApiKey, undefined, "an undecryptable row yields no value");
+  // The row is named, rather than collapsed into one instance-wide verdict.
+  assert.deepEqual([...read.unreadable.keys()], ["smtp2go"]);
+  assert.ok(read.unreadable.get("smtp2go")?.includes(appKey.APP_KEY_ENV_VAR));
 
+  // EMAIL_PROVIDER is smtp2go (set at the top of this file), so this IS the
+  // active provider and the whole resolution still fails closed.
   const state = await config.getEmailConfig();
   assert.equal(state.configured, false, "the whole resolution fails closed");
+  assert.ok(!state.configured && state.reason.includes("smtp2go"), "and it names the provider");
   // The crucial half: it must NOT quietly send under the env credential while
   // the screen reports a stored one.
   assert.ok(!state.configured && !state.reason.includes(ENV_KEY));
   assert.ok(!state.configured && !state.reason.includes(STORED_KEY));
+});
+
+test("an INACTIVE provider's credential no longer decrypts: the active one still sends", async () => {
+  // The SHA-5828 repro, step for step, following ARCHITECTURE.md's own advice.
+  // (1) No env key yet: storing SendGrid generates and persists one.
+  await credentials.storeEmailCredential("sendgrid", "stored-sendgrid-key-not-real-0003");
+  assert.equal(await prisma.appEncryptionKey.count(), 1);
+
+  // (2) The operator then sets APP_ENCRYPTION_KEY for real at-rest separation.
+  process.env.APP_ENCRYPTION_KEY = secretBox.generateKeyMaterial();
+
+  // (3) They switch to SMTP2GO and paste its key — sealed under the env key,
+  //     so it decrypts perfectly. SendGrid is never touched again.
+  await credentials.storeEmailCredential("smtp2go", STORED_KEY);
+
+  const read = await credentials.readStoredSecrets();
+  assert.equal(read.storeError, undefined);
+  assert.deepEqual([...read.unreadable.keys()], ["sendgrid"], "only the stale row is unreadable");
+  assert.equal(read.secrets.sendgridApiKey, undefined, "and it yields no value");
+  assert.equal(read.secrets.smtp2goApiKey, STORED_KEY, "while the active one reads fine");
+
+  // (4) Before the fix this was `configured: false` with the sendgrid reason —
+  //     every MSA send, update notice and liveness mail dead on an instance
+  //     whose chosen provider's credential was perfect.
+  const state = await config.getEmailConfig();
+  assert.ok(state.configured, `an unused provider's stale row killed all email: ${
+    state.configured ? "" : state.reason
+  }`);
+  assert.equal(state.config.provider, "smtp2go");
+  assert.equal(state.config.secrets.smtp2goApiKey, STORED_KEY, "the adapter gets the real key");
+  assert.equal(state.config.secrets.sendgridApiKey, undefined, "and nothing for the stale slug");
+
+  // Recovery stays available: Clear renders from the row list, which does not
+  // depend on the key, so the unreadable row can always be removed.
+  const presence = await credentials.listStoredCredentials();
+  assert.ok(presence.some((row) => row.provider === "sendgrid"), "Clear can still reach it");
+  assert.deepEqual([...(await credentials.unreadableCredentials()).keys()], ["sendgrid"]);
+});
+
+test("the fail-closed gate follows the ACTIVE provider, env over the saved row", async () => {
+  // Same unreadable row, opposite verdicts, decided only by which provider is
+  // active — so the gate cannot be keyed on "any unreadable row exists", and
+  // its precedence cannot drift from resolveEmailConfig()'s.
+  await credentials.storeEmailCredential("sendgrid", "stored-sendgrid-key-not-real-0003");
+  process.env.APP_ENCRYPTION_KEY = secretBox.generateKeyMaterial();
+  await credentials.storeEmailCredential("smtp2go", STORED_KEY);
+  await prisma.emailProviderConfig.create({
+    data: { provider: "sendgrid", fromAddress: "row@example.com", settingsJson: "{}", active: true },
+  });
+  const savedProvider = process.env.EMAIL_PROVIDER;
+  try {
+    // The row picks the provider whose credential is unreadable -> closed.
+    delete process.env.EMAIL_PROVIDER;
+    let state = await config.getEmailConfig();
+    assert.equal(state.configured, false, "the row's provider is the unreadable one");
+    assert.ok(!state.configured && state.reason.includes("sendgrid"));
+
+    // Env overrides it with a provider whose credential is fine -> configured.
+    process.env.EMAIL_PROVIDER = "smtp2go";
+    state = await config.getEmailConfig();
+    assert.ok(state.configured, "env wins, and smtp2go's credential reads fine");
+    assert.equal(state.config.provider, "smtp2go");
+
+    // And the helper both sides resolve through agrees with that precedence.
+    assert.equal(
+      config.activeEmailProvider({ EMAIL_PROVIDER: "smtp2go" }, { provider: "sendgrid" }),
+      "smtp2go",
+    );
+    assert.equal(config.activeEmailProvider({}, { provider: "sendgrid" }), "sendgrid");
+  } finally {
+    if (savedProvider === undefined) delete process.env.EMAIL_PROVIDER;
+    else process.env.EMAIL_PROVIDER = savedProvider;
+    await prisma.emailProviderConfig.deleteMany();
+  }
 });
 
 test("a present but unparsable APP_ENCRYPTION_KEY fails closed, it does not fall through", async () => {
@@ -224,7 +321,9 @@ test("an env key is used in preference to a persisted one", async () => {
   const resolved = await appKey.readAppEncryptionKey();
   assert.ok(resolved.ok && resolved.source === "environment");
   const read = await credentials.readStoredSecrets();
-  assert.ok(read.ok && read.secrets.smtp2goApiKey === STORED_KEY);
+  assert.equal(read.storeError, undefined);
+  assert.equal(read.unreadable.size, 0);
+  assert.equal(read.secrets.smtp2goApiKey, STORED_KEY);
 });
 
 test("every write is audited in the same transaction, and no row can hold a value", async () => {
@@ -277,6 +376,14 @@ test("storedSecretValues feeds redaction and never throws", async () => {
   // paths, where a throw would turn a redacted message into an unredacted one.
   process.env.APP_ENCRYPTION_KEY = secretBox.generateKeyMaterial();
   assert.deepEqual(await credentials.storedSecretValues(), []);
+
+  // A PARTIAL read still redacts what it could read (SHA-5828). Under the old
+  // all-or-nothing read one stale row disabled redaction of every other stored
+  // credential — exactly backwards for a helper that only runs on error paths.
+  await credentials.storeEmailCredential("smtp", STORED_PASSWORD);
+  const values = await credentials.storedSecretValues();
+  assert.deepEqual(values, [STORED_PASSWORD], "the readable row is still redacted");
+  assert.ok(!values.includes(STORED_KEY), "and the unreadable one contributes nothing");
 });
 
 test("every registry slug has a credential field, so a fourth provider cannot be forgotten", async () => {

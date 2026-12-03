@@ -38,7 +38,10 @@ const dbDir = mkdtempSync(join(tmpdir(), "sha5815-e2e-"));
 process.env.DATABASE_URL = `file:${join(dbDir, "test.db")}`;
 process.env.APP_BASE_URL = "https://msa.example.com";
 // Acceptance precondition: a fresh deploy, with no credential and no app key
-// in the environment. Nothing in this file ever sets them.
+// in the environment. No test here sets a CREDENTIAL variable; the SHA-5828
+// test sets APP_ENCRYPTION_KEY, because an operator doing exactly that is what
+// makes a stale row unreadable — and `beforeEach` unsets it again, so the
+// precondition holds per test rather than by everyone remembering to.
 delete process.env.SMTP2GO_API_KEY;
 delete process.env.SENDGRID_API_KEY;
 delete process.env.SMTP_PASSWORD;
@@ -188,7 +191,7 @@ function smtpAuthPassword(commands: string[]): string | null {
   // RFC 4616: authzid NUL authcid NUL passwd.
   const parts = Buffer.from(line.slice("AUTH PLAIN ".length), "base64")
     .toString("utf8")
-    .split(" ");
+    .split("\0");
   return parts[2] ?? null;
 }
 
@@ -259,6 +262,7 @@ let verify: typeof import("../../src/lib/email/verify");
 let config: typeof import("../../src/lib/email/config");
 let credentials: typeof import("../../src/lib/email/credentials");
 let setupGuide: typeof import("../../src/lib/email/setupGuide");
+let secretBox: typeof import("../../src/lib/crypto/secretBox");
 
 before(async () => {
   prisma = (await import("../../src/lib/db")).prisma;
@@ -268,12 +272,16 @@ before(async () => {
   config = await import("../../src/lib/email/config");
   credentials = await import("../../src/lib/email/credentials");
   setupGuide = await import("../../src/lib/email/setupGuide");
+  secretBox = await import("../../src/lib/crypto/secretBox");
   const { mintSession } = await import("../../src/lib/auth/session");
   sessionCookie = await mintSession(OPERATOR_PASSWORD);
 });
 
 beforeEach(async () => {
   globalThis.fetch = realFetch;
+  // Restores the "fresh deploy, no app key in env" precondition for every
+  // test, so the one that sets it cannot leak into the others by test order.
+  delete process.env.APP_ENCRYPTION_KEY;
   await prisma.emailDeliveryEvent.deleteMany();
   await prisma.emailOutbound.deleteMany();
   await prisma.emailCredentialAudit.deleteMany();
@@ -622,6 +630,70 @@ test("clear through the action removes the credential and reports the fallback",
   const screen = await renderedScreen();
   assert.ok(!screen.includes("••••1111"), "presence is gone from the screen");
   assert.ok(!screen.includes(SMTP2GO_KEY));
+});
+
+// ── SHA-5828: an unused provider's stale row must not stop the mail ─────────
+
+test("an unreadable credential for an UNUSED provider: mail still goes out, and the screen says which row is dead", async () => {
+  const sink = await startSmtpSink();
+  try {
+    // (1) No env key: saving SendGrid generates and persists one, and the
+    //     credential is sealed under it.
+    await post(actions.saveEmailSettings, saveFields("sendgrid", SENDGRID_KEY));
+    assert.equal(await prisma.appEncryptionKey.count(), 1);
+
+    // (2) The operator then sets APP_ENCRYPTION_KEY for real at-rest
+    //     separation — which ARCHITECTURE.md recommends, and which makes the
+    //     row written under the generated key unreadable from here on.
+    process.env.APP_ENCRYPTION_KEY = secretBox.generateKeyMaterial();
+
+    // (3) They switch to SMTP and paste its password. Sealed under the env
+    //     key, so it decrypts fine. SendGrid is never touched again.
+    const location = await post(
+      actions.saveEmailSettings,
+      saveFields("smtp", SMTP_PASSWORD, {
+        smtpHost: "127.0.0.1",
+        smtpPort: String(sink.port),
+        smtpUsername: "mailbox@example.com",
+      }),
+    );
+    assert.match(location, /ok=1/, `save failed: ${location}`);
+
+    // (4) THE FIX: the send goes through. Before SHA-5828 this returned
+    //     `configured: false` naming the sendgrid row, so every MSA send,
+    //     update notice and liveness mail on the instance was dead.
+    const result = await verify.sendTestEmail("rcpt@example.com");
+    assert.ok(result.ok, `an unused provider's stale row killed the send: ${
+      result.ok ? "" : result.error
+    }`);
+    // And it carried the ACTIVE provider's real credential over the wire —
+    // "configured" is not the claim, delivery under the right secret is.
+    assert.equal(smtpAuthPassword(sink.commands), SMTP_PASSWORD);
+
+    // The dead row is still named on the screen, and not as `set`: the
+    // operator needs to know it is unreadable even though mail works.
+    const screen = await renderedScreen();
+    assert.match(screen, /UNREADABLE/, "the stale SendGrid row says so");
+    assert.match(screen, /Clear it below/, "and points at the recovery");
+    assert.ok(!screen.includes(SENDGRID_KEY), "never the value");
+    assert.ok(!screen.includes(SMTP_PASSWORD), "nor the readable one's value");
+    // Clear stays reachable for it — that path renders from the row list and
+    // does not depend on the key. `\s+` because the label is its own JSX
+    // child, so the tree walk puts a newline between the two text nodes.
+    assert.match(screen, /Clear stored\s+SendGrid API key/);
+
+    // The SMTP row, which reads fine, keeps its ordinary presence sentence.
+    assert.match(screen, /••••0000/, "the active credential's last-4 still shows");
+
+    // (5) And clearing the dead row through the REAL action recovers it.
+    const cleared = await post(actions.clearEmailCredentialAction, { provider: "sendgrid" });
+    assert.match(cleared, /ok=1/);
+    const after = await renderedScreen();
+    assert.doesNotMatch(after, /UNREADABLE/, "the fault is gone once the row is");
+    assert.ok((await verify.sendTestEmail("rcpt@example.com")).ok, "and mail still flows");
+  } finally {
+    await sink.close();
+  }
 });
 
 test("a credential field is never echoed back as a form default", async () => {

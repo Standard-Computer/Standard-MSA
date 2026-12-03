@@ -32,7 +32,7 @@ import type {
   StoredEmailSecrets,
 } from "./types";
 import { getProvider, providerSlugs } from "./registry";
-import { readStoredSecrets } from "./credentials";
+import { isCredentialSlug, readStoredSecrets } from "./credentials";
 
 type Env = Record<string, string | undefined>;
 
@@ -61,6 +61,20 @@ interface DbEmailSettings {
 }
 
 /**
+ * The provider this instance would send with right now — env wins, as it does
+ * for every non-secret setting.
+ *
+ * Exported and used by BOTH resolveEmailConfig() below and getEmailConfig(),
+ * which has to know the active provider before it can decide whether an
+ * unreadable credential is one that matters. Two copies of this expression
+ * would be a silent drift: the fail-closed gate would guard a different
+ * provider than the one actually used to send.
+ */
+export function activeEmailProvider(env: Env, db: DbEmailSettings = {}): string | undefined {
+  return env.EMAIL_PROVIDER?.trim() || db.provider;
+}
+
+/**
  * Pure resolution from env + optional non-secret DB settings + optional
  * already-decrypted stored credentials; unit-testable. Returns an explicit
  * unconfigured state with a human-usable reason — this is what every send
@@ -71,7 +85,7 @@ export function resolveEmailConfig(
   db: DbEmailSettings = {},
   stored: StoredEmailSecrets = {},
 ): EmailConfigState {
-  const provider = env.EMAIL_PROVIDER?.trim() || db.provider;
+  const provider = activeEmailProvider(env, db);
   if (!provider) {
     return {
       configured: false,
@@ -161,15 +175,23 @@ function parsePort(raw: string | undefined): number | undefined {
  * DB-backed wrapper: the active EmailProviderConfig row (non-secret) plus the
  * decrypted EmailCredential rows.
  *
- * A credential that is PRESENT but undecryptable fails the whole resolution
- * closed, with the reason the operator needs. It must not degrade to the env
- * fallback: that would silently send with a different credential than the one
- * the screen says is active, and it would hide a lost APP_ENCRYPTION_KEY
- * behind mail that mostly works.
+ * The ACTIVE provider's credential being present but undecryptable fails the
+ * whole resolution closed, with the reason the operator needs. It must not
+ * degrade to the env fallback: that would silently send with a different
+ * credential than the one the screen says is active, and it would hide a lost
+ * APP_ENCRYPTION_KEY behind mail that mostly works.
+ *
+ * An unreadable credential for any OTHER provider changes nothing. That row is
+ * never transmitted, so failing the active provider's send would protect
+ * nothing while killing every MSA send, update notice and liveness mail on the
+ * instance — reachable, before SHA-5828, just by setting APP_ENCRYPTION_KEY
+ * for real and then switching provider.
  */
 export async function getEmailConfig(): Promise<EmailConfigState> {
-  const secrets = await readStoredSecrets();
-  if (!secrets.ok) return { configured: false, reason: secrets.reason };
+  const stored = await readStoredSecrets();
+  // The store itself being unreadable is the one failure with no per-provider
+  // answer: nothing is known about any slug, so nothing can be sent.
+  if (stored.storeError) return { configured: false, reason: stored.storeError };
 
   const row = await prisma.emailProviderConfig.findFirst({
     where: { active: true },
@@ -192,5 +214,14 @@ export async function getEmailConfig(): Promise<EmailConfigState> {
       smtpSecure: typeof settings.smtpSecure === "boolean" ? settings.smtpSecure : undefined,
     };
   }
-  return resolveEmailConfig(process.env, db, secrets.secrets);
+  // Resolve WHO is sending before deciding whether an unreadable credential
+  // matters. Same expression resolveEmailConfig() uses, via the same helper.
+  const active = activeEmailProvider(process.env, db);
+  if (active && isCredentialSlug(active)) {
+    const blocked = stored.unreadable.get(active);
+    // Fail closed, with the reason naming the provider — byte for byte what
+    // this returned before SHA-5828, for the case that always deserved it.
+    if (blocked) return { configured: false, reason: blocked };
+  }
+  return resolveEmailConfig(process.env, db, stored.secrets);
 }

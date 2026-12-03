@@ -123,6 +123,13 @@ How it works:
   ciphertext (`src/lib/crypto/secretBox.ts`). Wrong key ⇒ throws; it never
   returns plaintext, and the caller fails closed rather than sending mail
   under a credential it could not read.
+- **Fail-closed is scoped to the ACTIVE provider.** `readStoredSecrets()`
+  returns what it could decrypt alongside a per-slug map of what it could not,
+  and `getEmailConfig()` resolves the active provider first, then refuses only
+  if *that* provider's own credential is in the map. A stale row for a provider
+  the instance is not using changes nothing: it is never transmitted, so
+  failing the chosen provider's send would protect nothing while stopping all
+  mail. The all-or-nothing read that did exactly that was SHA-5828.
 - **The key** (`src/lib/crypto/appKey.ts`): `APP_ENCRYPTION_KEY` if set and
   parsable; else a persisted `AppEncryptionKey` row; else 32 random bytes
   generated on the first credential write and persisted. Set but unparsable
@@ -146,8 +153,16 @@ somewhere a database does not — a backup, a log line, an error column, a
 `prisma studio` screenshot, a support copy of the DB, a crash report. That is
 the realistic exposure for a self-hosted tool, and it is the one this closes.
 An operator who wants real at-rest separation sets `APP_ENCRYPTION_KEY`: the
-ciphertext is then in the database and the key is not, and nothing else about
-the flow changes.
+ciphertext is then in the database and the key is not.
+
+One consequence to know before you do it, because this paragraph used to say
+"nothing else about the flow changes" and that was not true: any credential
+already stored was sealed under the *generated* key, so setting the env key
+leaves those rows unreadable. Settings → Email marks each such row
+`stored but UNREADABLE`; clear it there and re-paste it, and it is resealed
+under the env key. Only the provider you are actually sending with can block a
+send that way (see the fail-closed scoping above) — the others are cosmetic
+until you switch to them.
 
 ## Module boundaries (= delivery lanes)
 

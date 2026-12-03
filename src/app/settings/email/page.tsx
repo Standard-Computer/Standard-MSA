@@ -13,7 +13,7 @@
 import { Fragment } from "react";
 import { prisma } from "@/lib/db";
 import { getEmailConfig } from "@/lib/email/config";
-import { listStoredCredentials } from "@/lib/email/credentials";
+import { listStoredCredentials, unreadableCredentials } from "@/lib/email/credentials";
 import { describeCredentialPresence, describeSecret } from "@/lib/email/redact";
 import { getProvider, listProviders } from "@/lib/email/registry";
 import {
@@ -80,6 +80,12 @@ export default async function EmailSettingsPage({
     ]),
   );
 
+  // …and which of those rows this instance's key cannot decrypt. A stored row
+  // that nothing can read must not render as `set`: it is the one state where
+  // the operator has to act, and Clear (below) is the action. Presence only —
+  // this returns reasons keyed by slug and never a value.
+  const unreadable = await unreadableCredentials();
+
   // Presence looked up here, not in setupGuide: that module never touches a
   // secret value, and nothing below carries one either — describeSecret() is
   // set/not-set, and describeCredentialPresence() takes a last-4 and a date.
@@ -107,6 +113,7 @@ export default async function EmailSettingsPage({
     return describeCredentialPresence({
       stored: stored.get(row.credentialSlug),
       envSet: envPresent,
+      unreadable: unreadable.has(row.credentialSlug),
     });
   };
 
@@ -188,7 +195,17 @@ export default async function EmailSettingsPage({
             <Fragment key={row.envVar}>
               <dt className="text-slate-700">{row.label}</dt>
               <dd>
-                {presenceFor(row)}
+                {/* Amber for a row that needs the operator to act, matching
+                    the unconfigured reason above; plain otherwise. */}
+                <span
+                  className={
+                    row.credentialSlug && unreadable.has(row.credentialSlug)
+                      ? "font-medium text-amber-700"
+                      : undefined
+                  }
+                >
+                  {presenceFor(row)}
+                </span>
                 <span
                   className={
                     row.requiredForCurrent
