@@ -1,6 +1,42 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveEmailConfig } from "../../src/lib/email/config";
+import { activeEmailProvider, resolveEmailConfig } from "../../src/lib/email/config";
+
+// activeEmailProvider() is the single expression BOTH resolveEmailConfig() and
+// getEmailConfig() resolve the provider through (SHA-5828). getEmailConfig()
+// keys its fail-closed gate on it, so a drift here would guard a different
+// provider than the one used to send — pinned directly rather than only
+// through its two callers.
+test("activeEmailProvider: env wins over the row, and it trims", () => {
+  assert.equal(activeEmailProvider({}, {}), undefined, "neither source");
+  assert.equal(activeEmailProvider({}, { provider: "sendgrid" }), "sendgrid", "row only");
+  assert.equal(activeEmailProvider({ EMAIL_PROVIDER: "smtp" }, {}), "smtp", "env only");
+  assert.equal(
+    activeEmailProvider({ EMAIL_PROVIDER: "smtp2go" }, { provider: "sendgrid" }),
+    "smtp2go",
+    "env wins",
+  );
+
+  // Trimmed: a trailing newline is what a copy-pasted .env line carries, and
+  // an untrimmed "smtp2go\n" matches no registry slug, so the instance would
+  // report Unknown provider for a value that looks correct in the dashboard.
+  assert.equal(activeEmailProvider({ EMAIL_PROVIDER: " smtp2go\n" }, {}), "smtp2go");
+
+  // Whitespace-only is not a choice; the row still gets to answer.
+  assert.equal(activeEmailProvider({ EMAIL_PROVIDER: "   " }, { provider: "smtp" }), "smtp");
+});
+
+// …and end to end through the resolver, so the trim is load-bearing and not
+// merely asserted on the helper.
+test("a copy-pasted EMAIL_PROVIDER with whitespace still resolves", () => {
+  const state = resolveEmailConfig({
+    EMAIL_PROVIDER: "  smtp2go\n",
+    EMAIL_FROM: "a@b.co",
+    SMTP2GO_API_KEY: "env-value-0001",
+  });
+  assert.ok(state.configured, state.configured ? "" : state.reason);
+  assert.equal(state.config.provider, "smtp2go");
+});
 
 test("unconfigured when no provider anywhere", () => {
   const state = resolveEmailConfig({});

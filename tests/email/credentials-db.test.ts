@@ -385,6 +385,42 @@ test("storedSecretValues feeds redaction and never throws", async () => {
   assert.ok(!values.includes(STORED_KEY), "and the unreadable one contributes nothing");
 });
 
+test("a row for a slug this build does not know blocks nothing", async () => {
+  // A leftover row from a build that had a fourth provider is not a credential
+  // any provider here sends with, so it must not fail anyone closed. The key
+  // below is UNPARSABLE, which is the case that separates the two designs:
+  // the old all-or-nothing read resolved the key for the whole store and
+  // returned one `ok: false` the moment it could not, so an unusable slug took
+  // the entire instance down. The partial read reports per slug, and there is
+  // no known slug here to report.
+  await prisma.emailCredential.create({
+    data: {
+      provider: "carrier-pigeon",
+      algorithm: secretBox.SECRET_BOX_ALGORITHM,
+      iv: "notarealiv",
+      authTag: "notarealauthtag",
+      ciphertext: "notrealciphertext",
+      last4: "9999",
+    },
+  });
+  process.env.APP_ENCRYPTION_KEY = "obviously-not-a-32-byte-key";
+  process.env.SMTP2GO_API_KEY = ENV_KEY;
+
+  const read = await credentials.readStoredSecrets();
+  assert.equal(read.storeError, undefined, "an unusable slug is not a store failure");
+  assert.equal(read.unreadable.size, 0, "an unknown slug is not reported as unreadable");
+  assert.deepEqual(read.secrets, {}, "and yields no secret");
+
+  // The instance still sends, on the env fallback.
+  const state = await config.getEmailConfig();
+  assert.ok(state.configured, state.configured ? "" : state.reason);
+  assert.equal(state.config.secrets.smtp2goApiKey, ENV_KEY);
+
+  // It is also not offered to the UI as a clearable credential.
+  const presence = await credentials.listStoredCredentials();
+  assert.deepEqual(presence.map((row) => row.provider), []);
+});
+
 test("every registry slug has a credential field, so a fourth provider cannot be forgotten", async () => {
   const { providerSlugs } = await import("../../src/lib/email/registry");
   const { PROVIDER_SECRET_FIELD } = await import("../../src/lib/email/types");
