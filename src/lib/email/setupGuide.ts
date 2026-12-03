@@ -8,7 +8,14 @@
 // no hard-coded provider copy.
 //
 // This module NEVER reads a secret value: it deals exclusively in env var
-// NAMES. Presence (set / not set) stays the page's job via describeSecret().
+// NAMES and operator-facing labels. Presence — stored vs environment vs not
+// set — stays the page's job, via describeCredentialPresence() in ./redact.ts.
+//
+// SHA-5815 (GH #37 item 5) rewrote the copy here. The operator path is now
+// "paste the credential on this page"; the env var is named as the optional
+// FALLBACK it has become, never as the required step. `requiredSecret` keeps
+// its name and its meaning — the one secret this provider needs to send —
+// and gains `credentialSlug` so the page can look the stored one up.
 
 import { getProvider } from "./registry";
 
@@ -17,13 +24,15 @@ type Env = Record<string, string | undefined>;
 export interface ProviderSetupGuide {
   slug: string;
   /**
-   * The one secret env var this provider needs to send. For "smtp" this is
-   * SMTP_PASSWORD even though resolveEmailConfig() refuses on a missing HOST
-   * rather than a missing password — the password is used only when a
-   * username is set and the server demands login, so a missing one fails at
-   * send time, not at save time. `blockingNote` states that honestly.
+   * The env var NAME of this provider's optional credential fallback. For
+   * "smtp" this is SMTP_PASSWORD even though resolveEmailConfig() refuses on
+   * a missing HOST rather than a missing password — the password is used only
+   * when a username is set and the server demands login, so a missing one
+   * fails at send time, not at save time. `blockingNote` states that honestly.
    */
   requiredSecret: string;
+  /** Operator-facing name of the credential itself, e.g. "SMTP2GO API key". */
+  credentialLabel: string;
   /** Whether this provider reads the SMTP host/port/username fieldset. */
   usesSmtpFields: boolean;
   /** Ordered operator steps from nothing to a delivered test email. */
@@ -36,36 +45,39 @@ const GUIDES: readonly ProviderSetupGuide[] = [
   {
     slug: "smtp2go",
     requiredSecret: "SMTP2GO_API_KEY",
+    credentialLabel: "SMTP2GO API key",
     usesSmtpFields: false,
     steps: [
       "Pick SMTP2GO as the provider and fill a from-address on a domain you have verified with SMTP2GO.",
-      "Set SMTP2GO_API_KEY in the environment (SMTP2GO console → Sending → API Keys). It is never stored in the database.",
+      "Paste your SMTP2GO API key below (SMTP2GO console → Sending → API Keys). It is encrypted before it is stored, and this page never shows it again.",
       "Save settings, then send a test email below.",
     ],
   },
   {
     slug: "sendgrid",
     requiredSecret: "SENDGRID_API_KEY",
+    credentialLabel: "SendGrid API key",
     usesSmtpFields: false,
     steps: [
       "Pick SendGrid as the provider and fill a from-address on a sender identity you have verified with SendGrid.",
-      "Set SENDGRID_API_KEY in the environment (SendGrid console → Settings → API Keys, Mail Send permission). It is never stored in the database.",
+      "Paste your SendGrid API key below (SendGrid console → Settings → API Keys, Mail Send permission). It is encrypted before it is stored, and this page never shows it again.",
       "Save settings, then send a test email below.",
     ],
   },
   {
     slug: "smtp",
     requiredSecret: "SMTP_PASSWORD",
+    credentialLabel: "SMTP password",
     usesSmtpFields: true,
     steps: [
       "Pick SMTP as the provider.",
       "Fill Host, Port and Username below.",
       "Tick Implicit TLS only when your server uses it on port 465; leave it off for STARTTLS (the usual choice on port 587).",
-      "Set SMTP_PASSWORD in the environment. The password is never stored in the database.",
+      "Paste the mailbox password below. It is encrypted before it is stored, and this page never shows it again.",
       "Save settings, then send a test email below.",
     ],
     blockingNote:
-      "A missing Host is what blocks sending. SMTP_PASSWORD is used only when a " +
+      "A missing Host is what blocks sending. The password is used only when a " +
       "Username is set and your server demands login, so a missing password " +
       "fails at send time with the server's own error, not at save time.",
   },
@@ -92,16 +104,33 @@ export function setupGuideSlugs(): string[] {
 // stops reading as broken for an operator running generic SMTP.
 
 export interface SecretPresenceRow {
-  /** Env var NAME. The page looks presence up itself via describeSecret(). */
+  /** Operator-facing credential name, e.g. "SMTP2GO API key". */
+  label: string;
+  /**
+   * Env var NAME — since SHA-5815 the optional FALLBACK for this credential,
+   * not the way to supply it. Never a value.
+   */
   envVar: string;
+  /**
+   * Registry slug whose STORED credential this row describes, so the page can
+   * look it up. Absent for env-only secrets (the webhook secret), which is
+   * what tells the page to render plain presence instead of a source.
+   */
+  credentialSlug?: string;
   /** Operator-facing qualifier rendered next to the presence. */
   note: string;
-  /** True when the current provider cannot deliver without this variable. */
+  /** True when the current provider cannot deliver without this credential. */
   requiredForCurrent: boolean;
 }
 
 export const WEBHOOK_SECRET_NOTE =
   "optional for every provider — gates webhook ingestion (bounces, complaints), not sending";
+
+/** Said once, next to the credential list: env is a fallback, not the path. */
+export const CREDENTIAL_SOURCE_NOTE =
+  "Paste a credential below and it is encrypted and stored on this instance. A " +
+  "stored credential WINS over the environment variable named beside it, which " +
+  "stays available as an optional fallback for self-hosters who prefer it.";
 
 /**
  * The rows for the key-presence list, qualified for `currentSlug` (pass the
@@ -110,10 +139,15 @@ export const WEBHOOK_SECRET_NOTE =
 export function secretPresenceRows(currentSlug: string | undefined): SecretPresenceRow[] {
   const current = currentSlug ? setupGuideFor(currentSlug) : undefined;
   const rows: SecretPresenceRow[] = GUIDES.map((guide) => {
+    const base = {
+      label: guide.credentialLabel,
+      envVar: guide.requiredSecret,
+      credentialSlug: guide.slug,
+    };
     if (current) {
       const required = guide.slug === current.slug;
       return {
-        envVar: guide.requiredSecret,
+        ...base,
         note: required
           ? `required for ${providerLabel(current.slug)}`
           : `not needed for ${providerLabel(current.slug)}`,
@@ -121,12 +155,17 @@ export function secretPresenceRows(currentSlug: string | undefined): SecretPrese
       };
     }
     return {
-      envVar: guide.requiredSecret,
+      ...base,
       note: `required when the provider is ${providerLabel(guide.slug)}`,
       requiredForCurrent: false,
     };
   });
-  rows.push({ envVar: "EMAIL_WEBHOOK_SECRET", note: WEBHOOK_SECRET_NOTE, requiredForCurrent: false });
+  rows.push({
+    label: "Webhook shared secret",
+    envVar: "EMAIL_WEBHOOK_SECRET",
+    note: WEBHOOK_SECRET_NOTE,
+    requiredForCurrent: false,
+  });
   return rows;
 }
 
@@ -146,6 +185,52 @@ export const SMTP_FIELDSET_INTRO =
 
 export const SMTP_FIELDS_IGNORED_NOTE =
   "Ignored when the provider is SMTP2GO or SendGrid — those send through their own APIs.";
+
+// ---------------------------------------------------------------------------
+// Credential fieldset copy (SHA-5815, GH #37 items 1 and 3).
+
+export const CREDENTIALS_LEGEND = "Credentials";
+
+export const CREDENTIALS_INTRO =
+  "Each field is write-only: what you paste is encrypted before it is stored, and " +
+  "this page never shows it again — only whether one is set, its last four " +
+  "characters and when it was saved.";
+
+/**
+ * All three credential fields are rendered, not just the selected provider's.
+ *
+ * Provider is a plain <select> in a server-rendered form, so there is no
+ * client-side "show the field for the current choice" without shipping a
+ * client component for it — and this page deliberately has none. The same
+ * call the SMTP host/port fieldset already makes (SMTP_FIELDS_IGNORED_NOTE):
+ * render everything, and say per field which provider needs it. It also
+ * matches what the storage actually allows — one credential per provider, so
+ * an operator can keep two and switch between them without re-pasting.
+ */
+export const CREDENTIALS_ALL_PROVIDERS_NOTE =
+  "One credential is stored per provider, so you can keep more than one and switch " +
+  "provider above without pasting it again. Only the one your chosen provider needs " +
+  "is used.";
+
+/** The input's label: "Replace …" once something is stored, so Save is not ambiguous. */
+export function credentialFieldLabel(slug: string, hasStored: boolean): string {
+  const label = setupGuideFor(slug)?.credentialLabel ?? slug;
+  return hasStored ? `Replace ${label}` : label;
+}
+
+/** The hint under a field that already has a stored credential. */
+export const CREDENTIAL_KEEP_NOTE = "Leave blank to keep the stored credential.";
+
+/**
+ * The form field carrying one provider's credential.
+ *
+ * Named here so the page that renders the input and the action that reads it
+ * cannot drift apart — a mismatch would silently discard every paste, with a
+ * "saved" message and no credential.
+ */
+export function credentialFieldName(slug: string): string {
+  return `secret_${slug}`;
+}
 
 // ---------------------------------------------------------------------------
 // Env-override honesty (GH #20 failure (c)): resolveEmailConfig() lets the
@@ -212,7 +297,7 @@ export const GETTING_STARTED_TITLE = "Getting started";
 
 export const GETTING_STARTED_STEPS: readonly string[] = [
   "Choose a provider below — SMTP2GO, SendGrid, or any SMTP server.",
-  "Set that provider's one required key in the environment (the list above shows which, and whether it is set).",
+  "Paste that provider's credential below (the list above shows which one it needs, and whether it is already set).",
   "Fill the from-address and save.",
   "Send a test email to prove delivery before anything relies on it.",
 ];

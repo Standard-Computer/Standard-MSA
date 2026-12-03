@@ -74,11 +74,45 @@ export interface EmailProvider {
   ): DeliveryEvent[] | null;
 }
 
-/** Non-secret provider settings (DB/env). Secret VALUES never appear here. */
+/**
+ * Where a resolved credential came from (SHA-5815, GH #37 item 4).
+ *
+ * For the three provider credentials, STORED wins and env is the fallback —
+ * the inverse of every non-secret setting, which keeps env-wins. The UI
+ * renders this so an operator can see which source is active.
+ */
+export type SecretSource = "stored" | "environment";
+
+/**
+ * Decrypted credentials from EmailCredential, keyed by the field they fill in
+ * `ResolvedEmailConfig.secrets`. Passed INTO resolveEmailConfig() so that
+ * function stays pure and unit-testable with no database.
+ */
+export interface StoredEmailSecrets {
+  smtp2goApiKey?: string;
+  sendgridApiKey?: string;
+  smtpPassword?: string;
+}
+
+/** Which `secrets` field each provider's one stored credential fills. */
+export const PROVIDER_SECRET_FIELD = {
+  smtp2go: "smtp2goApiKey",
+  sendgrid: "sendgridApiKey",
+  smtp: "smtpPassword",
+} as const satisfies Record<string, keyof StoredEmailSecrets>;
+
+/** Registry slugs that can carry a stored credential. */
+export type CredentialSlug = keyof typeof PROVIDER_SECRET_FIELD;
+
+/** Provider settings resolved for one send. Values are used, never persisted here. */
 export interface ResolvedEmailConfig {
   provider: string;
   fromAddress: string;
-  /** Secrets, read from env at send time. Never logged, never stored. */
+  /**
+   * Resolved secret values, for the adapter to transmit. Never logged (every
+   * error path runs them through redactSecrets via secretsFrom()), never
+   * written to a column, never rendered.
+   */
   secrets: {
     smtp2goApiKey?: string;
     sendgridApiKey?: string;
@@ -86,6 +120,15 @@ export interface ResolvedEmailConfig {
     webhookSecret?: string;
     sendgridWebhookPublicKey?: string;
   };
+  /**
+   * Per-credential source for the three provider credentials. A field is
+   * absent exactly when the matching `secrets` field is unset, so the UI can
+   * distinguish "stored", "environment" and "not set" without a value.
+   *
+   * The webhook secrets are deliberately absent: they stay env-only (GH #37
+   * § Out of scope), so they have no source to choose between.
+   */
+  secretSources: Partial<Record<keyof StoredEmailSecrets, SecretSource>>;
   smtp: {
     host?: string;
     port: number;

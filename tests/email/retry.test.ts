@@ -22,6 +22,7 @@ const config: ResolvedEmailConfig = {
   provider: "smtp",
   fromAddress: "msa@example.com",
   secrets: {},
+  secretSources: {},
   smtp: { host: "localhost", port: 2525, secure: false },
   baseUrl: "https://msa.example.com",
 };

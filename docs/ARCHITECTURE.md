@@ -30,9 +30,14 @@ change: the engine is type-agnostic (principle 1), so the BAA is a second
    (`LegalDocument`), never enums or `slug === "msa"` branches.
 2. **Single tenant.** One install serves one MSP. Settings are singletons;
    there is no org/tenant column anywhere.
-3. **No secrets in the repo or the database.** Provider keys come from env.
-   DB rows store which env var *name* to read, never a value. `.env.example`
-   ships placeholders only; CI runs a secret scan.
+3. **No secrets in the repo, and no secret in the database in plaintext.**
+   `.env.example` ships placeholders only and CI runs a secret scan — that
+   half has not moved. What moved (SHA-5815, Sean's ruling on GH #37) is the
+   env-ONLY half: a provider credential the operator chooses in the product
+   is stored by the product, encrypted. See § Stored credentials below for
+   exactly what that does and does not protect. Nothing is stored in a
+   plaintext column, and `src/lib/email/redact.ts` keeps both env and stored
+   values out of logs, error columns, HTML and redirects.
 4. **Evidence is append-only and frozen at the moment it matters.** Sends
    snapshot the document version, consent text and expiry at send time;
    acceptance rows denormalise version + hash + rendered body; event trails
@@ -81,8 +86,15 @@ add-only). The shape, by area:
 - **Update notices** — `UpdateNotice`: which new version, audience
   (all/accepted/selected), per-recipient fan-out and send state.
 - **Email provider config** — `EmailProviderConfig`: provider choice
-  (smtp2go|sendgrid|smtp), from-address, non-secret settings JSON. Secrets
-  stay in env.
+  (smtp2go|sendgrid|smtp), from-address, non-secret settings JSON.
+- **Email credentials** — `EmailCredential`: one stored credential per
+  provider slug (SMTP password, SMTP2GO key, SendGrid key), AES-256-GCM
+  ciphertext with a per-write IV and the auth tag, plus a last-4 and a date
+  for the UI. No plaintext column. `AppEncryptionKey`: this instance's
+  encryption key, generated on the first credential WRITE when
+  `APP_ENCRYPTION_KEY` is unset. `EmailCredentialAudit`: set / replace /
+  clear, with actor, provider and timestamp — and **no value column of any
+  kind**.
 - **API** — `ApiKey`: name + SHA-256 hash; plaintext shown once at creation.
 
 ### Datastore
@@ -97,6 +109,45 @@ decision. Rules that keep Postgres reachable later:
 - Enforcement that ShadowPSA does with Postgres triggers (append-only
   acceptance/events, immutable published versions) lands as SQLite triggers
   in the C5 migration plus app-level checks as the backstop.
+
+### Stored credentials (SHA-5815, GH #37)
+
+An operator pastes their SMTP password, SMTP2GO key or SendGrid key into
+Settings → Email and this instance stores it. Sean's ruling: a one-click
+Railway deploy has no env step, so an env-only credential made that screen
+impossible to finish. The env vars remain, as optional fallbacks.
+
+How it works:
+
+- **AES-256-GCM**, fresh 12-byte IV per write, auth tag stored beside the
+  ciphertext (`src/lib/crypto/secretBox.ts`). Wrong key ⇒ throws; it never
+  returns plaintext, and the caller fails closed rather than sending mail
+  under a credential it could not read.
+- **The key** (`src/lib/crypto/appKey.ts`): `APP_ENCRYPTION_KEY` if set and
+  parsable; else a persisted `AppEncryptionKey` row; else 32 random bytes
+  generated on the first credential write and persisted. Set but unparsable
+  fails closed rather than falling through, so a typo cannot silently cause
+  writes under a different key.
+- **Precedence inverts for credentials, and only for credentials.** Stored
+  wins, env is the fallback. Every non-secret setting keeps env-wins. The UI
+  reports which source is active per credential.
+- **Write-only in the UI.** `type="password"`, no `defaultValue`, no value in
+  HTML, JSON, a form default or a `?msg=` redirect. Presence is set / last-4 /
+  date — not a length, which is a real hint for a password.
+- **Audit** (`EmailCredentialAudit`): set / replace / clear with actor,
+  provider and timestamp, written in the same transaction as the change, and
+  with no value column of any kind.
+
+**What this does and does not protect — stated honestly, because the generated
+key lives in the same database as the ciphertext.** It does **not** protect
+against someone who has the database: they have both halves. What it does
+protect against is a credential sitting in a plaintext column and travelling
+somewhere a database does not — a backup, a log line, an error column, a
+`prisma studio` screenshot, a support copy of the DB, a crash report. That is
+the realistic exposure for a self-hosted tool, and it is the one this closes.
+An operator who wants real at-rest separation sets `APP_ENCRYPTION_KEY`: the
+ciphertext is then in the database and the key is not, and nothing else about
+the flow changes.
 
 ## Module boundaries (= delivery lanes)
 
@@ -209,10 +260,12 @@ shell, so **the nav is not a file any more**:
   `src/lib/auth/gate.ts` is that decision table, and `tests/auth/gate.test.ts`
   is one test per row.
 
-  This is the one qualification on "secrets stay in env" below: a secret the
-  operator *chooses in the product* has to be stored by the product, so it is
-  stored the way a password is — hashed, salted, per row. No provider key, no
-  API key and no cron secret moved.
+  This was the first instance of the general rule: a secret the operator
+  *chooses in the product* has to be stored by the product. A password is
+  stored the way a password should be — hashed, salted, per row. A provider
+  credential has to be used, not merely checked, so it is stored encrypted
+  instead (§ Stored credentials). `CRON_SECRET` and the webhook signing
+  secrets have not moved and remain env-only.
 - **Cron:** `GET /api/cron/*` guarded by `CRON_SECRET` (liveness checks,
   send sweeps, notice sweeps). Self-host scheduling via container cron or
   host crontab; compose ships a sensible default.

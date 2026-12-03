@@ -1,13 +1,29 @@
-// Settings → Email (SHA-2958). Shows provider choice, non-secret settings,
-// key PRESENCE (never values), capability honesty for the chosen provider,
-// the send-test-email action, and the recent delivery log.
+// Settings → Email (SHA-2958, credentials SHA-5815). Shows provider choice,
+// non-secret settings, credential PRESENCE and which source is active (never
+// a value), capability honesty for the chosen provider, the send-test-email
+// action, and the recent delivery log.
+//
+// The credential inputs are WRITE-ONLY, and that is a property of this file:
+// they are `type="password"` with NO defaultValue and no value prop, so a
+// stored secret has no route into the HTML even if a later edit forgets why.
+// Everything rendered about a stored credential comes from
+// describeCredentialPresence(), which takes a last-4 and a date and has no
+// access to the value.
 
 import { Fragment } from "react";
 import { prisma } from "@/lib/db";
 import { getEmailConfig } from "@/lib/email/config";
-import { describeSecret } from "@/lib/email/redact";
+import { listStoredCredentials } from "@/lib/email/credentials";
+import { describeCredentialPresence, describeSecret } from "@/lib/email/redact";
 import { getProvider, listProviders } from "@/lib/email/registry";
 import {
+  CREDENTIAL_KEEP_NOTE,
+  credentialFieldName,
+  credentialFieldLabel,
+  CREDENTIAL_SOURCE_NOTE,
+  CREDENTIALS_ALL_PROVIDERS_NOTE,
+  CREDENTIALS_INTRO,
+  CREDENTIALS_LEGEND,
   envPinNote,
   envPinnedSettings,
   GETTING_STARTED_STEPS,
@@ -18,7 +34,7 @@ import {
   SMTP_FIELDSET_INTRO,
   SMTP_FIELDSET_LEGEND,
 } from "@/lib/email/setupGuide";
-import { saveEmailSettings, sendTestEmailAction } from "./actions";
+import { clearEmailCredentialAction, saveEmailSettings, sendTestEmailAction } from "./actions";
 import { requireOperator } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
@@ -56,14 +72,43 @@ export default async function EmailSettingsPage({
     ? state.config.provider
     : process.env.EMAIL_PROVIDER?.trim() || activeRow?.provider;
 
+  // Which providers have a credential stored, with last-4 and the date set.
+  const stored = new Map(
+    (await listStoredCredentials()).map((row) => [
+      row.provider as string,
+      { last4: row.last4, savedAt: row.savedAt },
+    ]),
+  );
+
   // Presence looked up here, not in setupGuide: that module never touches a
-  // secret value (describeSecret echoes length only, never the value).
-  const secretPresence = new Map<string, string>([
-    ["SMTP2GO_API_KEY", describeSecret(process.env.SMTP2GO_API_KEY)],
-    ["SENDGRID_API_KEY", describeSecret(process.env.SENDGRID_API_KEY)],
-    ["SMTP_PASSWORD", describeSecret(process.env.SMTP_PASSWORD)],
-    ["EMAIL_WEBHOOK_SECRET", describeSecret(process.env.EMAIL_WEBHOOK_SECRET)],
+  // secret value, and nothing below carries one either — describeSecret() is
+  // set/not-set, and describeCredentialPresence() takes a last-4 and a date.
+  //
+  // Env vars read by LITERAL name, one per line, rather than indexed by
+  // row.envVar: a computed process.env lookup is the shape that turns a copy
+  // change into an unintended variable read, and eslint-plugin-security
+  // flags it for the same reason.
+  const envSet = new Map<string, boolean>([
+    ["SMTP2GO_API_KEY", !!process.env.SMTP2GO_API_KEY],
+    ["SENDGRID_API_KEY", !!process.env.SENDGRID_API_KEY],
+    ["SMTP_PASSWORD", !!process.env.SMTP_PASSWORD],
+    ["EMAIL_WEBHOOK_SECRET", !!process.env.EMAIL_WEBHOOK_SECRET],
   ]);
+
+  /**
+   * The presence sentence for one row.
+   *
+   * A credential row reports which SOURCE is active (GH #37 item 4); the
+   * webhook secret stays env-only, so it reports plain set / not set.
+   */
+  const presenceFor = (row: { envVar: string; credentialSlug?: string }): string => {
+    const envPresent = envSet.get(row.envVar) === true;
+    if (row.credentialSlug === undefined) return describeSecret(envPresent ? "set" : "");
+    return describeCredentialPresence({
+      stored: stored.get(row.credentialSlug),
+      envSet: envPresent,
+    });
+  };
 
   // Fields the environment pins (env wins over the saved row) — named so an
   // operator stops saving values that silently do nothing. Names only.
@@ -77,12 +122,27 @@ export default async function EmailSettingsPage({
 
   const smtpGuide = setupGuideFor("smtp");
 
+  // One credential field per provider that can carry one, derived from
+  // secretPresenceRows() so this list cannot fall out of step with the
+  // presence list above — or with the registry, which that function is
+  // already tested 1:1 against.
+  const credentialRows = secretPresenceRows(effectiveSlug)
+    .filter((row): row is typeof row & { credentialSlug: string } => !!row.credentialSlug)
+    .map((row) => ({
+      slug: row.credentialSlug,
+      credentialLabel: row.label,
+      label: credentialFieldLabel(row.credentialSlug, stored.has(row.credentialSlug)),
+      hasStored: stored.has(row.credentialSlug),
+      requiredForCurrent: row.requiredForCurrent,
+    }));
+
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
       <h1 className="text-3xl font-semibold">Email delivery</h1>
       <p className="mt-2 text-slate-600">
-        Provider keys are read from the environment only — they are never stored in the
-        database or shown here.
+        Paste your provider&apos;s credential below. It is encrypted before it is stored on
+        this instance, and it is never shown here again — only whether one is set, its
+        last four characters, and when it was saved.
       </p>
 
       {msg ? (
@@ -126,11 +186,9 @@ export default async function EmailSettingsPage({
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm text-slate-600">
           {secretPresenceRows(effectiveSlug).map((row) => (
             <Fragment key={row.envVar}>
-              <dt>
-                <code>{row.envVar}</code>
-              </dt>
+              <dt className="text-slate-700">{row.label}</dt>
               <dd>
-                {secretPresence.get(row.envVar)}
+                {presenceFor(row)}
                 <span
                   className={
                     row.requiredForCurrent
@@ -140,14 +198,18 @@ export default async function EmailSettingsPage({
                 >
                   {row.note}
                 </span>
+                <span className="ml-2 text-slate-400">
+                  fallback: <code>{row.envVar}</code>
+                </span>
               </dd>
             </Fragment>
           ))}
         </dl>
+        <p className="mt-2 text-xs text-slate-500">{CREDENTIAL_SOURCE_NOTE}</p>
       </section>
 
       <section className="mt-6 rounded-lg border border-slate-200 p-4">
-        <h2 className="font-medium">Provider settings (non-secret)</h2>
+        <h2 className="font-medium">Provider settings</h2>
         <form action={saveEmailSettings} className="mt-3 space-y-3 text-sm">
           <label className="block">
             Provider
@@ -225,17 +287,71 @@ export default async function EmailSettingsPage({
               Implicit TLS (port 465)
             </label>
             {pinNote("smtpSecure")}
-            <p className="mt-3 rounded border border-amber-200 bg-amber-50 p-2 font-medium text-amber-900">
-              The SMTP password comes from <code>SMTP_PASSWORD</code> in the environment.
-              {smtpGuide?.blockingNote ? (
-                <span className="mt-1 block font-normal text-amber-800">{smtpGuide.blockingNote}</span>
-              ) : null}
-            </p>
+            {smtpGuide?.blockingNote ? (
+              <p className="mt-3 rounded border border-slate-200 bg-slate-50 p-2 text-slate-700">
+                {smtpGuide.blockingNote}
+              </p>
+            ) : null}
+          </fieldset>
+          <fieldset className="rounded border border-slate-200 p-3">
+            <legend className="px-1 font-medium text-slate-700">{CREDENTIALS_LEGEND}</legend>
+            <p className="text-slate-600">{CREDENTIALS_INTRO}</p>
+            <p className="mt-1 text-slate-500">{CREDENTIALS_ALL_PROVIDERS_NOTE}</p>
+            {credentialRows.map(({ slug, label, hasStored, requiredForCurrent }) => (
+              <label key={slug} className="mt-3 block">
+                <span className={requiredForCurrent ? "font-medium text-slate-900" : undefined}>
+                  {label}
+                </span>
+                {/*
+                  Write-only: no defaultValue, no value. autoComplete="off" and
+                  "new-password" keep a browser or password manager from
+                  refilling the field with a credential for a different site
+                  and saving it over the stored one on the next Save.
+                */}
+                <input
+                  name={credentialFieldName(slug)}
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={hasStored ? CREDENTIAL_KEEP_NOTE : "paste it here"}
+                  className="mt-1 block w-full rounded border border-slate-300 p-2"
+                />
+                {hasStored ? (
+                  <span className="mt-1 block text-xs text-slate-500">{CREDENTIAL_KEEP_NOTE}</span>
+                ) : null}
+              </label>
+            ))}
           </fieldset>
           <button type="submit" className="rounded bg-slate-900 px-4 py-2 text-white">
             Save settings
           </button>
         </form>
+        {/*
+          Clear is its own form, outside the one above: it must not carry the
+          settings fields, and a submit inside that form would re-save them.
+        */}
+        {credentialRows.filter((row) => row.hasStored).length > 0 ? (
+          <div className="mt-4 border-t border-slate-200 pt-3 text-sm">
+            <p className="text-slate-600">
+              Clearing a stored credential falls back to its environment variable if one is
+              set, and to unconfigured if not.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {credentialRows
+                .filter((row) => row.hasStored)
+                .map((row) => (
+                  <form key={row.slug} action={clearEmailCredentialAction}>
+                    <input type="hidden" name="provider" value={row.slug} />
+                    <button
+                      type="submit"
+                      className="rounded border border-slate-300 px-3 py-1.5 text-slate-700"
+                    >
+                      Clear stored {row.credentialLabel}
+                    </button>
+                  </form>
+                ))}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section className="mt-6 rounded-lg border border-slate-200 p-4">

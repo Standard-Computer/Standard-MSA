@@ -10,6 +10,7 @@
 import type { ApiKey } from "@prisma/client";
 import { ZodError } from "zod";
 import { prisma } from "@/lib/db";
+import { storedSecretValues } from "@/lib/email/credentials";
 import { redactSecrets } from "@/lib/email/redact";
 import { clientIpFrom } from "@/lib/visits/visits";
 import { ApiError, validationError } from "./errors";
@@ -126,8 +127,14 @@ export function apiHandler(
         // cause (the `error` column below). Nothing goes to stdout/stderr.
         // Redacted first: a provider error can quote a key or an accept-token
         // URL back at us, and this column is durable.
+        // Stored credentials too, not just the env ones redactSecrets()
+        // finds for itself (SHA-5815): an operator who pasted their provider
+        // key on Settings → Email has a secret this column could otherwise
+        // carry, and it is durable and operator-rendered. The read only
+        // happens on this path — an unhandled 500 — and never throws.
         failureCause = redactSecrets(
           err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+          await storedSecretValues(),
         );
       }
       result = { status: apiErr.status, body: apiErr.body(), headers: apiErr.headers };
@@ -157,6 +164,9 @@ export function apiHandler(
       process.stderr.write(
         `[api] request-log write failed: ${redactSecrets(
           logErr instanceof Error ? `${logErr.name}: ${logErr.message}` : String(logErr),
+          // The log write just failed, so this read may fail too; it answers
+          // [] rather than throwing, and the env values still apply.
+          await storedSecretValues(),
         )}\n`,
       );
     }

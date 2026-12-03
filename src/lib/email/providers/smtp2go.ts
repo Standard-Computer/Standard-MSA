@@ -1,7 +1,7 @@
 // SMTP2GO adapter (SHA-2958) — HTTP API, https://apidoc.smtp2go.com/
 // One file per provider; registered in ../registry.ts.
 
-import { redactSecrets } from "../redact";
+import { redactSecrets, secretsFrom } from "../redact";
 import {
   OUTBOUND_ID_HEADER,
   type AdapterSendResult,
@@ -21,7 +21,13 @@ export const smtp2goProvider: EmailProvider = {
   async send(payload: OutboundPayload, config: ResolvedEmailConfig): Promise<AdapterSendResult> {
     const apiKey = config.secrets.smtp2goApiKey;
     if (!apiKey) {
-      return { ok: false, error: "SMTP2GO_API_KEY is not set in the environment.", permanent: true };
+      return {
+        ok: false,
+        error:
+          "No SMTP2GO API key is set. Paste it in Settings → Email, or set " +
+          "SMTP2GO_API_KEY in the environment.",
+        permanent: true,
+      };
     }
     let res: Response;
     try {
@@ -44,7 +50,11 @@ export const smtp2goProvider: EmailProvider = {
         }),
       });
     } catch (err) {
-      return { ok: false, error: redactSecrets(`SMTP2GO request failed: ${String(err)}`), permanent: false };
+      return {
+        ok: false,
+        error: redactSecrets(`SMTP2GO request failed: ${String(err)}`, secretsFrom(config)),
+        permanent: false,
+      };
     }
 
     let body: unknown = null;
@@ -72,7 +82,7 @@ export const smtp2goProvider: EmailProvider = {
           : `HTTP ${res.status}`;
     return {
       ok: false,
-      error: redactSecrets(`SMTP2GO rejected the send: ${detail}`),
+      error: redactSecrets(`SMTP2GO rejected the send: ${detail}`, secretsFrom(config)),
       permanent: res.status >= 400 && res.status < 500 && res.status !== 429,
     };
   },

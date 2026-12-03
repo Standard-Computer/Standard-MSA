@@ -1,6 +1,14 @@
-// Central redaction (SHA-2958). Every error path, settings echo and log line
-// that could carry provider output goes through here, so a key value can
-// never leak into the delivery log, the UI, or a thrown message.
+// Central redaction (SHA-2958, stored credentials SHA-5815). Every error
+// path, settings echo and log line that could carry provider output goes
+// through here, so a key value can never leak into the delivery log, the UI,
+// or a thrown message.
+//
+// redactSecrets() stays SYNCHRONOUS and reads only process.env for itself. A
+// stored credential is unreachable from there — it needs a database read and
+// a decrypt, both async — so it arrives through `extraSecrets`, built by
+// secretsFrom(config) below. Making this function async instead would push a
+// database round trip onto every error path in the app, including the ones
+// that are failing because the database is unavailable.
 
 // SMTP_USERNAME is deliberately absent: it is not a secret, and common
 // values ("apikey" for SendGrid, "postmaster") would shred the very
@@ -55,8 +63,56 @@ export function redactSecrets(text: string, extraSecrets: string[] = []): string
   return out;
 }
 
-/** Presence-only echo for the settings screen: never the value. */
+/**
+ * Every resolved secret value in a config, for `extraSecrets`.
+ *
+ * The reason this exists rather than each call site listing the fields it
+ * thinks matter: a STORED credential is unreachable from process.env, so
+ * redactSecrets() cannot find it on its own, and the adapters/queue are
+ * exactly the paths that quote provider output into a durable column. One
+ * helper means adding a secret to ResolvedEmailConfig covers every call site
+ * at once instead of leaving one of them silently unredacted.
+ */
+export function secretsFrom(config: {
+  secrets: Record<string, string | undefined>;
+}): string[] {
+  return Object.values(config.secrets).filter((v): v is string => typeof v === "string");
+}
+
+/**
+ * Presence-only echo for an env-only secret: never the value, and no longer
+ * its LENGTH either. `set (14 chars)` is mild for an API key and a real hint
+ * for a password, and the presence contract GH #37 item 3 fixes is
+ * set / last-4 / date — none of which needs a length.
+ */
 export function describeSecret(value: string | undefined): string {
-  if (!value) return "not set";
-  return `set (${value.length} chars)`;
+  return value ? "set" : "not set";
+}
+
+/** Which sources hold one provider credential right now. Values never enter. */
+export interface CredentialPresence {
+  /** Set when a credential is stored for this provider. */
+  readonly stored?: { readonly last4: string; readonly savedAt: Date };
+  /** Whether this provider's fallback env var is set. Never its value. */
+  readonly envSet: boolean;
+}
+
+/**
+ * The settings screen's presence sentence for one provider credential.
+ *
+ * Says which source is ACTIVE (GH #37 item 4), and stored wins — so when both
+ * exist it says so rather than letting an operator read a stored credential
+ * and assume their env var is in use.
+ */
+export function describeCredentialPresence(presence: CredentialPresence): string {
+  if (presence.stored) {
+    const { last4, savedAt } = presence.stored;
+    const hint = last4 ? ` · ••••${last4}` : "";
+    // ISO date: an operator-facing day with no locale dependence, so the
+    // string is the same in a test, a screenshot and a support ticket.
+    const saved = ` · saved ${savedAt.toISOString().slice(0, 10)}`;
+    const shadowed = presence.envSet ? " (the environment value is ignored)" : "";
+    return `set${hint}${saved}${shadowed}`;
+  }
+  return presence.envSet ? "set (from environment)" : "not set";
 }

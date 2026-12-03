@@ -69,6 +69,7 @@ function config(port: number): ResolvedEmailConfig {
     provider: "smtp",
     fromAddress: "msa@example.com",
     secrets: {},
+    secretSources: {},
     smtp: { host: "127.0.0.1", port, secure: false },
     baseUrl: "https://msa.example.com",
   };

@@ -65,3 +65,165 @@ test("no secret value ever appears in an unconfigured reason", () => {
   assert.equal(state.configured, false);
   if (!state.configured) assert.ok(!state.reason.includes(key));
 });
+
+// ── Stored credentials, and the narrow precedence inversion (SHA-5815) ──────
+//
+// resolveEmailConfig() stays PURE: the decrypted secrets arrive as a third
+// argument, so every rule below is a unit test with no database and no key.
+
+test("a stored credential wins over the env var, and the source says which", () => {
+  const env = {
+    EMAIL_PROVIDER: "smtp2go",
+    EMAIL_FROM: "a@b.co",
+    SMTP2GO_API_KEY: "env-value-0001",
+  };
+  const state = resolveEmailConfig(env, {}, { smtp2goApiKey: "stored-value-0002" });
+  assert.equal(state.configured, true);
+  if (state.configured) {
+    assert.equal(state.config.secrets.smtp2goApiKey, "stored-value-0002");
+    assert.equal(state.config.secretSources.smtp2goApiKey, "stored");
+  }
+});
+
+test("env is the fallback when nothing is stored", () => {
+  const env = {
+    EMAIL_PROVIDER: "smtp2go",
+    EMAIL_FROM: "a@b.co",
+    SMTP2GO_API_KEY: "env-value-0001",
+  };
+  for (const stored of [undefined, {}, { smtp2goApiKey: "" }]) {
+    const state = resolveEmailConfig(env, {}, stored);
+    assert.equal(state.configured, true);
+    if (state.configured) {
+      assert.equal(state.config.secrets.smtp2goApiKey, "env-value-0001");
+      assert.equal(state.config.secretSources.smtp2goApiKey, "environment");
+    }
+  }
+});
+
+test("a stored credential alone configures the instance — the one-click case", () => {
+  // No credential env var at all, which is the whole point of GH #37.
+  const state = resolveEmailConfig(
+    { EMAIL_PROVIDER: "sendgrid", EMAIL_FROM: "a@b.co" },
+    {},
+    { sendgridApiKey: "stored-value-0003" },
+  );
+  assert.equal(state.configured, true);
+  if (state.configured) {
+    assert.equal(state.config.secrets.sendgridApiKey, "stored-value-0003");
+    assert.equal(state.config.secretSources.sendgridApiKey, "stored");
+  }
+});
+
+test("the inversion is narrow: every NON-secret setting still has env winning", () => {
+  // This is the half that must not move with the credentials. envPinnedSettings()
+  // in setupGuide.ts mirrors it, and tests/email/setupGuide.test.ts cross-checks
+  // that mirror against this function — so loosening either side fails there too.
+  const state = resolveEmailConfig(
+    {
+      EMAIL_PROVIDER: "smtp",
+      EMAIL_FROM: "env@b.co",
+      SMTP_HOST: "mail.env.example",
+      SMTP_PORT: "2526",
+      SMTP_USERNAME: "env-user",
+      SMTP_SECURE: "true",
+    },
+    {
+      provider: "sendgrid",
+      fromAddress: "row@b.co",
+      smtpHost: "mail.row.example",
+      smtpPort: 2525,
+      smtpUsername: "row-user",
+      smtpSecure: false,
+    },
+    { smtpPassword: "stored-value-0004" },
+  );
+  assert.equal(state.configured, true);
+  if (state.configured) {
+    assert.equal(state.config.provider, "smtp");
+    assert.equal(state.config.fromAddress, "env@b.co");
+    assert.equal(state.config.smtp.host, "mail.env.example");
+    assert.equal(state.config.smtp.port, 2526);
+    assert.equal(state.config.smtp.username, "env-user");
+    assert.equal(state.config.smtp.secure, true);
+    // …while the credential alongside them came from the store.
+    assert.equal(state.config.secrets.smtpPassword, "stored-value-0004");
+    assert.equal(state.config.secretSources.smtpPassword, "stored");
+  }
+});
+
+test("secretSources has an entry exactly when the matching secret is set", () => {
+  // The two must not drift: the UI reads the source to decide what to render,
+  // so a source for an unset secret would claim a credential that is not there.
+  const state = resolveEmailConfig(
+    { EMAIL_PROVIDER: "smtp2go", EMAIL_FROM: "a@b.co", SMTP2GO_API_KEY: "env-value-0001" },
+    {},
+    { smtpPassword: "stored-value-0005" },
+  );
+  assert.equal(state.configured, true);
+  if (state.configured) {
+    const { secrets, secretSources } = state.config;
+    for (const field of ["smtp2goApiKey", "sendgridApiKey", "smtpPassword"] as const) {
+      assert.equal(
+        secretSources[field] !== undefined,
+        secrets[field] !== undefined,
+        `${field}: source and value must agree on presence`,
+      );
+    }
+    assert.equal(secretSources.sendgridApiKey, undefined, "nothing set from either source");
+    assert.equal(secretSources.smtp2goApiKey, "environment");
+    assert.equal(secretSources.smtpPassword, "stored");
+  }
+});
+
+test("webhook secrets stay env-only and report no source", () => {
+  const state = resolveEmailConfig(
+    {
+      EMAIL_PROVIDER: "smtp2go",
+      EMAIL_FROM: "a@b.co",
+      SMTP2GO_API_KEY: "env-value-0001",
+      EMAIL_WEBHOOK_SECRET: "webhook-value-0006",
+    },
+    {},
+    {},
+  );
+  assert.equal(state.configured, true);
+  if (state.configured) {
+    assert.equal(state.config.secrets.webhookSecret, "webhook-value-0006");
+    assert.deepEqual(Object.keys(state.config.secretSources), ["smtp2goApiKey"]);
+  }
+});
+
+test("the unconfigured reason names the screen first, then the env fallback", () => {
+  // GH #37 item 5: an operator on a one-click deploy must not be told to go
+  // set a variable as the fix. The variable is still named — it is still a
+  // real fallback — but second.
+  for (const [provider, envVar] of [
+    ["smtp2go", "SMTP2GO_API_KEY"],
+    ["sendgrid", "SENDGRID_API_KEY"],
+  ] as const) {
+    const state = resolveEmailConfig({ EMAIL_PROVIDER: provider, EMAIL_FROM: "a@b.co" });
+    assert.equal(state.configured, false);
+    if (!state.configured) {
+      assert.ok(state.reason.includes("Settings → Email"), `${provider} refusal names the screen`);
+      assert.ok(state.reason.includes(envVar), `${provider} refusal still names ${envVar}`);
+      assert.ok(
+        state.reason.indexOf("Settings → Email") < state.reason.indexOf(envVar),
+        `${provider} refusal must lead with the screen, not the variable`,
+      );
+      assert.doesNotMatch(
+        state.reason,
+        /is not set in the environment/,
+        "the old env-only sentence is gone",
+      );
+    }
+  }
+});
+
+test("no stored secret value ever appears in an unconfigured reason", () => {
+  const stored = "stored-value-that-must-not-leak-0007";
+  // Misconfigured on purpose: credential present, from-address missing.
+  const state = resolveEmailConfig({ EMAIL_PROVIDER: "sendgrid" }, {}, { sendgridApiKey: stored });
+  assert.equal(state.configured, false);
+  if (!state.configured) assert.ok(!state.reason.includes(stored));
+});

@@ -2,7 +2,7 @@
 // One file per provider; registered in ../registry.ts.
 
 import { createPublicKey, verify as cryptoVerify } from "node:crypto";
-import { redactSecrets } from "../redact";
+import { redactSecrets, secretsFrom } from "../redact";
 import type {
   AdapterSendResult,
   DeliveryEvent,
@@ -25,7 +25,13 @@ export const sendgridProvider: EmailProvider = {
   async send(payload: OutboundPayload, config: ResolvedEmailConfig): Promise<AdapterSendResult> {
     const apiKey = config.secrets.sendgridApiKey;
     if (!apiKey) {
-      return { ok: false, error: "SENDGRID_API_KEY is not set in the environment.", permanent: true };
+      return {
+        ok: false,
+        error:
+          "No SendGrid API key is set. Paste it in Settings → Email, or set " +
+          "SENDGRID_API_KEY in the environment.",
+        permanent: true,
+      };
     }
     const outboundId = payload.headers["X-StandardMSA-Outbound-Id"];
     let res: Response;
@@ -55,7 +61,11 @@ export const sendgridProvider: EmailProvider = {
         }),
       });
     } catch (err) {
-      return { ok: false, error: redactSecrets(`SendGrid request failed: ${String(err)}`), permanent: false };
+      return {
+        ok: false,
+        error: redactSecrets(`SendGrid request failed: ${String(err)}`, secretsFrom(config)),
+        permanent: false,
+      };
     }
 
     if (res.status === 202) {
@@ -71,7 +81,7 @@ export const sendgridProvider: EmailProvider = {
     }
     return {
       ok: false,
-      error: redactSecrets(`SendGrid rejected the send: ${detail}`),
+      error: redactSecrets(`SendGrid rejected the send: ${detail}`, secretsFrom(config)),
       permanent: res.status >= 400 && res.status < 500 && res.status !== 429,
     };
   },
