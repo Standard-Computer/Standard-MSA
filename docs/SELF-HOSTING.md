@@ -166,10 +166,15 @@ and approved firewall" as the stated alternative; the Software Updates
 clause gives *you* complete discretion over when Windows updates are
 applied and to which systems; Microsoft Office is named as practice-critical
 software; and practice management, imaging and credit-charge systems and
-`DDS` e-waste disposal appear in the support and fee clauses. If your clients
-are in another vertical, those clauses are yours to rewrite. The carriers are
-not a coverage list and need no regional edit — that clause already
-generalises to "any other services provided by a third party".
+`DDS` e-waste disposal appear in the support and fee clauses. The
+vertical-specific ones are the last two — practice management, imaging and
+credit-charge systems, and the `DDS` e-waste fee — and if your clients are in
+another vertical those are yours to rewrite. The others are not vertical
+questions and want matching to how *you* operate, in any vertical: UniFi and
+Microsoft Office name the tooling you support, and the Software Updates clause
+states your own update policy. The carriers are not a coverage list and need
+no regional edit — that clause already generalises to "any other services
+provided by a third party".
 
 The commercial figures arrive as **draft defaults you edit**, and they are
 the contributor's figures, not a recommendation:

@@ -327,9 +327,17 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // the suite on correct content", and in round 2 that the break family was
   // covered when only one spelling of it was. Both were measured false.)
   //
-  // NOT a gap, deliberately: two generic phrases separated by a BLANK line
-  // are two paragraphs. That is ordinary structure and reads correctly on the
-  // page, so flattening "\n\n" too would red on correct content.
+  // NOT a gap, deliberately, and the reason is semantic rather than
+  // mechanical: two generic phrases separated by a BLANK line are two
+  // PARAGRAPHS — markdownToPdfBlocks returns two blocks and the embed two
+  // <p>s, where every whitespace spelling above returns one line. One phrase
+  // per paragraph is ordinary document structure, not the STA-9105 run-on.
+  // Measured, so that the reason is not mistaken for a constraint:
+  // collapsing "\n\n" as well leaves the shipped body 10/0 green and WOULD
+  // catch the blank-line plant (7/3). So excluding it is a judgement about
+  // what counts as the defect, not something false positives force. (An
+  // earlier draft of this note claimed it "would red on correct content".
+  // That was wrong, and non-blocking finding 1 of round 4 is right.)
   const JOINERS = ["", " ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
   const FLAT = PUBLIC
     .replace(/<br\s*\/?>/gi, "\n")
