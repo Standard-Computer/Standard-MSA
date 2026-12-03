@@ -7,7 +7,7 @@
 // provider.
 
 import nodemailer from "nodemailer";
-import { redactSecrets } from "../redact";
+import { redactSecrets, secretsFrom } from "../redact";
 import type {
   AdapterSendResult,
   EmailProvider,
@@ -50,7 +50,7 @@ export const smtpProvider: EmailProvider = {
       const code = (err as { responseCode?: number }).responseCode;
       return {
         ok: false,
-        error: redactSecrets(`SMTP send failed: ${String(err)}`),
+        error: redactSecrets(`SMTP send failed: ${String(err)}`, secretsFrom(config)),
         // 5xx SMTP replies are permanent rejections; everything else
         // (connection refused, timeout, 4xx greylisting) is retryable.
         permanent: typeof code === "number" && code >= 500,

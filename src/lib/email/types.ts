@@ -74,11 +74,36 @@ export interface EmailProvider {
   ): DeliveryEvent[] | null;
 }
 
-/** Non-secret provider settings (DB/env). Secret VALUES never appear here. */
+/**
+ * Decrypted credentials from EmailCredential, keyed by the field they fill in
+ * `ResolvedEmailConfig.secrets`. Passed INTO resolveEmailConfig() so that
+ * function stays pure and unit-testable with no database.
+ */
+export interface StoredEmailSecrets {
+  smtp2goApiKey?: string;
+  sendgridApiKey?: string;
+  smtpPassword?: string;
+}
+
+/** Which `secrets` field each provider's one stored credential fills. */
+export const PROVIDER_SECRET_FIELD = {
+  smtp2go: "smtp2goApiKey",
+  sendgrid: "sendgridApiKey",
+  smtp: "smtpPassword",
+} as const satisfies Record<string, keyof StoredEmailSecrets>;
+
+/** Registry slugs that can carry a stored credential. */
+export type CredentialSlug = keyof typeof PROVIDER_SECRET_FIELD;
+
+/** Provider settings resolved for one send. Values are used, never persisted here. */
 export interface ResolvedEmailConfig {
   provider: string;
   fromAddress: string;
-  /** Secrets, read from env at send time. Never logged, never stored. */
+  /**
+   * Resolved secret values, for the adapter to transmit. Never logged (every
+   * error path runs them through redactSecrets via secretsFrom()), never
+   * written to a column, never rendered.
+   */
   secrets: {
     smtp2goApiKey?: string;
     sendgridApiKey?: string;

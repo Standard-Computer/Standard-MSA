@@ -15,6 +15,13 @@ import path from "node:path";
 import { providerSlugs } from "../../src/lib/email/registry";
 import { resolveEmailConfig } from "../../src/lib/email/config";
 import {
+  CREDENTIAL_KEEP_NOTE,
+  credentialFieldLabel,
+  credentialFieldName,
+  CREDENTIAL_SOURCE_NOTE,
+  CREDENTIALS_ALL_PROVIDERS_NOTE,
+  CREDENTIALS_INTRO,
+  CREDENTIALS_LEGEND,
   envPinNote,
   envPinnedSettings,
   GETTING_STARTED_STEPS,
@@ -36,7 +43,76 @@ test("every registry slug has a setup entry", () => {
     assert.ok(guide, `provider "${slug}" has no entry in setupGuide.ts — add its operator copy`);
     assert.ok(guide.steps.length >= 3, `"${slug}" setup has real steps`);
     assert.ok(guide.requiredSecret.length > 0, `"${slug}" names its required env var`);
+    assert.ok(guide.credentialLabel.length > 0, `"${slug}" names its credential for the UI`);
   }
+});
+
+test("the copy tells an operator to paste the credential, never to set an env var (GH #37 item 5)", () => {
+  // Sean's ruling, as an executable assertion. The exact sentence he
+  // rejected was SMTP step 4: "Set SMTP_PASSWORD in the environment. The
+  // password is never stored in the database." Both halves of it — the
+  // instruction and the claim — have to be gone from every provider's steps
+  // and from the getting-started list, or the screen still reads as
+  // unfinishable on a one-click deploy.
+  const operatorCopy = [...GETTING_STARTED_STEPS];
+  for (const slug of providerSlugs()) {
+    const guide = setupGuideFor(slug);
+    assert.ok(guide);
+    operatorCopy.push(...guide.steps);
+  }
+  for (const step of operatorCopy) {
+    assert.doesNotMatch(
+      step,
+      /never stored in the database/i,
+      `this claim is no longer true: ${step}`,
+    );
+    assert.doesNotMatch(
+      step,
+      /\bset \w*_?(API_KEY|PASSWORD)\b|\bin the environment\b/i,
+      `the env var is a fallback, not the instruction: ${step}`,
+    );
+  }
+  // And each provider's steps DO tell them where the credential goes.
+  for (const slug of providerSlugs()) {
+    const steps = setupGuideFor(slug)?.steps ?? [];
+    assert.ok(
+      steps.some((step) => /paste/i.test(step)),
+      `"${slug}" never tells the operator to paste anything`,
+    );
+  }
+  assert.ok(
+    GETTING_STARTED_STEPS.some((step) => /paste/i.test(step)),
+    "the empty state still says to set an env var",
+  );
+  // Env is still mentioned, once, as the optional fallback it has become.
+  assert.match(CREDENTIAL_SOURCE_NOTE, /fallback/i);
+  assert.match(CREDENTIAL_SOURCE_NOTE, /WINS over the environment/);
+});
+
+test("the credential fieldset copy says write-only, and the field name is shared", () => {
+  assert.equal(CREDENTIALS_LEGEND, "Credentials");
+  assert.match(CREDENTIALS_INTRO, /write-only/i);
+  assert.match(CREDENTIALS_INTRO, /encrypted/i);
+  assert.match(CREDENTIALS_INTRO, /never shows it again/i);
+  // Presence is set / last-4 / date — and the copy must not promise a length.
+  assert.doesNotMatch(CREDENTIALS_INTRO, /\d+ chars/);
+  assert.match(CREDENTIALS_ALL_PROVIDERS_NOTE, /One credential is stored per provider/);
+
+  // The label flips to "Replace …" once something is stored, so Save is not
+  // ambiguous about what a blank field does.
+  for (const slug of providerSlugs()) {
+    const label = setupGuideFor(slug)?.credentialLabel;
+    assert.ok(label);
+    assert.equal(credentialFieldLabel(slug, false), label);
+    assert.equal(credentialFieldLabel(slug, true), `Replace ${label}`);
+  }
+  assert.match(CREDENTIAL_KEEP_NOTE, /Leave blank/i);
+
+  // One spelling of the form field, shared by the page and the action: a
+  // mismatch would discard every paste with a "saved" message.
+  const names = providerSlugs().map((slug) => credentialFieldName(slug));
+  assert.equal(new Set(names).size, names.length, "field names must be distinct per provider");
+  for (const name of names) assert.match(name, /^secret_/);
 });
 
 test("no orphan setup entries", () => {
@@ -118,6 +194,39 @@ test("the key-presence rows mark required / not-needed / optional per provider",
   }
 });
 
+test("each credential row points at the provider whose stored credential it describes", () => {
+  // The page derives its credential FIELDS from these rows, so a row without
+  // a slug would render no input and a wrong slug would show the wrong
+  // provider's presence next to the wrong field.
+  for (const slug of [...providerSlugs(), undefined]) {
+    const rows = secretPresenceRows(slug);
+    const credentialRows = rows.filter((row) => row.credentialSlug !== undefined);
+    assert.deepEqual(
+      credentialRows.map((row) => row.credentialSlug),
+      providerSlugs(),
+      "one credential row per provider, in registry order",
+    );
+    for (const row of credentialRows) {
+      assert.ok(row.credentialSlug);
+      assert.equal(
+        row.envVar,
+        requiredSecretFor(row.credentialSlug),
+        "the fallback named on a row is that provider's own variable",
+      );
+      assert.equal(row.label, setupGuideFor(row.credentialSlug)?.credentialLabel);
+      // The label is the credential's NAME, never its variable: the row used
+      // to be headed by the env var, which now reads as the wrong instruction.
+      assert.ok(!row.label.includes("_"), `a row label must not be a variable: ${row.label}`);
+    }
+    // The webhook secret stays env-only, so it has no stored credential and
+    // no source to choose between — that is what the absent slug means.
+    const webhook = rows.find((row) => row.envVar === "EMAIL_WEBHOOK_SECRET");
+    assert.ok(webhook);
+    assert.equal(webhook.credentialSlug, undefined);
+    assert.ok(webhook.label.length > 0, "it still needs an operator-facing name");
+  }
+});
+
 test("env-override detection names exactly the vars that pin, values never", () => {
   assert.deepEqual(envPinnedSettings({}), [], "an empty env pins nothing");
 
@@ -172,14 +281,27 @@ test("no module string is value-shaped, and the module never reads the env", () 
     SMTP_FIELDS_IGNORED_NOTE,
     GETTING_STARTED_TITLE,
     WEBHOOK_SECRET_NOTE,
+    CREDENTIALS_LEGEND,
+    CREDENTIALS_INTRO,
+    CREDENTIALS_ALL_PROVIDERS_NOTE,
+    CREDENTIAL_SOURCE_NOTE,
+    CREDENTIAL_KEEP_NOTE,
     ...GETTING_STARTED_STEPS,
     envPinNote("SMTP_HOST"),
   ];
   for (const slug of providerSlugs()) {
     const guide = setupGuideFor(slug);
     assert.ok(guide);
-    exposed.push(...guide.steps, guide.requiredSecret, guide.blockingNote ?? "");
-    for (const row of secretPresenceRows(slug)) exposed.push(row.envVar, row.note);
+    exposed.push(
+      ...guide.steps,
+      guide.requiredSecret,
+      guide.credentialLabel,
+      guide.blockingNote ?? "",
+      credentialFieldName(slug),
+      credentialFieldLabel(slug, true),
+      credentialFieldLabel(slug, false),
+    );
+    for (const row of secretPresenceRows(slug)) exposed.push(row.envVar, row.label, row.note);
   }
   // Provider key shapes, same patterns redact.ts hunts for.
   const valueShaped = [/SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/, /api-[A-Za-z0-9]{24,}/, /[A-Za-z0-9+/]{40,}={0,2}/];
