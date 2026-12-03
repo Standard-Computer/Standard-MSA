@@ -35,17 +35,55 @@ export type EmbedData = {
   embedOrigins: string[];
 };
 
-/** MspIdentity row (or none yet) → the variables' MSP values. */
-export function mspValuesFrom(identity: {
-  name: string;
-  legalName: string | null;
-  address: string | null;
-  ownerName: string | null;
-  email: string | null;
-  phone?: string | null;
-  website: string | null;
-  venue: string | null;
-} | null): MspValues {
+/**
+ * Resolve {{msp_legal_url}} — the stored field, else this deploy's own
+ * /legal, else null. SHA-5805 / GH #35 fixes this order and allows no other.
+ *
+ * The stored field wins because an MSP that embeds /legal on its own site
+ * has to be able to cite THAT page, which is the usual case and the reason
+ * this is a column rather than a pure derivation.
+ *
+ * Null is a real answer, not a gap to paper over. It renders as the labelled
+ * blank, following the citation rule src/lib/legal/pdfDocument.ts already
+ * states: "a dead citation is explicitly held to be worse than none". So
+ * there is no hostname fallback that is not this deploy's, and in particular
+ * nothing in this repo ships a default pointing at its authors' own site.
+ */
+function resolveLegalUrl(stored: string | null | undefined, deployBase?: string | null): string | null {
+  const explicit = stored?.trim();
+  if (explicit) return explicit;
+  const base = deployBase?.trim().replace(/\/+$/, "");
+  if (base) return `${base}/legal`;
+  return null;
+}
+
+/**
+ * MspIdentity row (or none yet) → the variables' MSP values.
+ *
+ * `deployBase` is the absolute origin this request arrived on (or
+ * APP_BASE_URL), supplied by the caller for the reason assembleEmbedData
+ * gives below: a self-hosted install is reached on whatever hostname its
+ * operator chose, and only the request knows which one. It is OPTIONAL so
+ * that adding it could not silently cost an existing caller a value —
+ * omitting it narrows {{msp_legal_url}} to the stored field, which is the
+ * same answer the caller got before this argument existed.
+ */
+export function mspValuesFrom(
+  identity: {
+    name: string;
+    legalName: string | null;
+    address: string | null;
+    ownerName: string | null;
+    email: string | null;
+    phone?: string | null;
+    supportEmail?: string | null;
+    supportHours?: string | null;
+    legalUrl?: string | null;
+    website: string | null;
+    venue: string | null;
+  } | null,
+  deployBase?: string | null,
+): MspValues {
   return {
     // `||`, not `??`: a skipped onboarding (SHA-2956) persists a row with
     // name "" — an empty name must read as the generic fallback, never leak
@@ -57,6 +95,9 @@ export function mspValuesFrom(identity: {
     mspOwnerName: identity?.ownerName ?? null,
     mspEmail: identity?.email ?? null,
     mspPhone: identity?.phone ?? null,
+    mspSupportEmail: identity?.supportEmail ?? null,
+    mspSupportHours: identity?.supportHours ?? null,
+    mspLegalUrl: resolveLegalUrl(identity?.legalUrl, deployBase),
     mspWebsite: identity?.website ?? null,
     venue: identity?.venue ?? null,
   };

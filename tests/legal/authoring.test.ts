@@ -85,6 +85,9 @@ const FULL_IDENTITY: MspValues = {
   mspOwnerName: "Sean",
   mspEmail: "ops@example.com",
   mspPhone: "555-0100",
+  mspSupportEmail: "support@example.com",
+  mspSupportHours: "Monday-Friday 9am-5pm Central",
+  mspLegalUrl: "https://example.com/legal",
   mspWebsite: "https://example.com",
   venue: "Nebraska",
 };
@@ -96,6 +99,9 @@ const BLANK_IDENTITY: MspValues = {
   mspOwnerName: null,
   mspEmail: null,
   mspPhone: null,
+  mspSupportEmail: null,
+  mspSupportHours: null,
+  mspLegalUrl: null,
   mspWebsite: null,
   venue: null,
 };

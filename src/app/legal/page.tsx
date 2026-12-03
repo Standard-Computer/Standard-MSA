@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { publishedDocuments } from "@/lib/legal/documents";
 import { legalSettings } from "@/lib/legal/settings";
+import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { resolveIntroParagraphs } from "@/lib/legal/intro";
 import { recordPageVisit } from "@/lib/visits/record";
@@ -17,14 +18,22 @@ import { recordPageVisit } from "@/lib/visits/record";
 export const dynamic = "force-dynamic";
 
 export default async function LegalIndexPage() {
-  const [docs, settings, identity] = await Promise.all([
+  const [docs, settings, identity, deployBase] = await Promise.all([
     publishedDocuments(),
     legalSettings(),
     prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } }),
+    // This deploy's own origin, which is what {{msp_legal_url}} falls back to
+    // when the operator stored no explicit legal URL (SHA-5805). From the
+    // request, not the env: a self-hosted install is reached on whatever
+    // hostname its operator chose.
+    pageOrigin(),
   ]);
   // Tokens resolve from CURRENT identity, not from a snapshot taken when the
   // intro was saved: an MSP that changes its phone number changes this page.
-  const introParagraphs = resolveIntroParagraphs(settings.introText, mspValuesFrom(identity));
+  const introParagraphs = resolveIntroParagraphs(
+    settings.introText,
+    mspValuesFrom(identity, deployBase),
+  );
   await recordPageVisit("/legal");
 
   return (

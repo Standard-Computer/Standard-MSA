@@ -45,6 +45,42 @@ screen that asks you to choose one (see below). Either way you land in the
 onboarding wizard (MSP identity, venue, contract header). It is skippable
 and re-runnable from Settings → Identity.
 
+### The install settings your agreements brand themselves from
+
+The bundled starter agreements contain **no branding of their own**. Their
+bodies are written in `{{msp_*}}` tokens, which fill from what you enter in
+the onboarding wizard, so the MSA this install publishes names your company
+and your contact details and not the ones of whoever wrote the template.
+Change a value in Settings → Identity and every future render changes with
+it; already-published versions are untouched, because identity merges in at
+render time rather than being copied into the stored text.
+
+Three of those settings exist specifically for the agreement text:
+
+| Setting | Token it fills | What to put in it |
+|---|---|---|
+| **Support email** | `{{msp_support_email}}` | The address the agreement tells clients to contact for support. **Not** the *Notification email* above it — that one is where this tool sends *you* alerts (embed down, acceptances), and an agreement pointing a client at your alerting inbox is wrong. |
+| **Support hours** | `{{msp_support_hours}}` | Free text, and **include the timezone** — "Monday–Friday 9am–6pm Pacific, excluding public holidays", not "9–6". Nothing defaults to a zone, because a timezone picked for you would be a term in your contract that you never agreed to. |
+| **Public legal page URL** | `{{msp_legal_url}}` | The absolute URL where your published agreements are read, e.g. `https://your-msp.com/legal`. Set it to **your own site** if you serve them there with the embed snippet, which is the usual case. |
+
+All three are **optional**, as are the address, owner/CEO and phone. An
+install that skipped onboarding keeps working, and so does one that upgraded
+into this version with the fields empty.
+
+**What happens when one is blank.** `{{msp_legal_url}}` falls back to this
+deploy's own `/legal`, derived from the host the request actually arrived on
+(or `APP_BASE_URL`). If neither is usable, it renders as a visible
+`[unset: msp_legal_url]` blank — and that is deliberate. A dead citation in
+an agreement somebody keeps is worse than no citation, so nothing here
+invents a URL, guesses a hostname that is not yours, or falls back to the
+site of the people who wrote the template. The other two have no derivation
+at all: blank means the labelled blank, which is how the gap stays visible in
+the draft preview instead of quietly printing the wrong contact.
+
+One thing not to type into **Support hours**: a `{`. It renders into contract
+prose, so a brace would push template syntax into a signed agreement; the
+form rejects it, along with line breaks and control characters.
+
 ### Signing in: the operator password
 
 One password opens every operator screen. There are two ways to set it and
@@ -95,7 +131,11 @@ nothing to send until you author one. From the home page, open
    Associate Agreement, Website Terms of Use) or create a blank document and
    paste your own text. Templates arrive as *your* draft — the body is
    Markdown with `{{variable}}` placeholders that fill from your MSP identity
-   and, on each send, the recipient's details.
+   and, on each send, the recipient's details. The starters are already
+   written that way, so an imported MSA arrives naming **your** company —
+   see [the install settings your agreements brand themselves
+   from](#the-install-settings-your-agreements-brand-themselves-from) for
+   the three that the agreement text reads.
 2. **Edit the draft** and watch the live preview — it renders through the
    exact pipeline the public `/legal` page and the website embed use.
    Drafts are invisible publicly. **Download as PDF** next to the preview

@@ -34,6 +34,15 @@ type Props = {
 const STEPS = [
   { title: "Who you are", fields: ["name", "legalName", "ownerName"] as const },
   { title: "How to reach you", fields: ["address", "email", "phone", "website"] as const },
+  // SHA-5805: its own step rather than four more inputs on "How to reach
+  // you". These three are what the bundled MSA quotes AT a client — the
+  // support desk and where the agreements live — while the step above is how
+  // this tool and its alerts reach the operator. Same split as the
+  // email/supportEmail distinction itself.
+  {
+    title: "Support & agreements",
+    fields: ["supportEmail", "supportHours", "legalUrl"] as const,
+  },
   { title: "Governing law", fields: ["venueState", "venueCountry"] as const },
   { title: "Preview & confirm", fields: [] as const },
 ];
@@ -46,6 +55,12 @@ const FIELD_HINTS: Partial<Record<keyof MspIdentityInput, string>> = {
   email: "Where this tool sends you alerts (embed down, acceptances…).",
   phone: "Optional. Fills {{msp_phone}} — the number your public /legal page tells clients to call.",
   website: "Your public site — also where the /legal embed will live.",
+  supportEmail:
+    "Optional. Fills {{msp_support_email}} — where the agreement tells clients to ask for help. Not the alerts address above.",
+  supportHours:
+    "Optional. Fills {{msp_support_hours}}. Include the timezone — \u201cMon-Fri 9am-6pm Pacific\u201d, not \u201c9-6\u201d.",
+  legalUrl:
+    "Optional. Fills {{msp_legal_url}}. Where your published agreements are read \u2014 your own site if you embed /legal there. Blank uses this install\u2019s own /legal.",
   venueState: "State or province your jurisdiction clause names. Yours, not the customer's.",
   venueCountry: "Country for the governing-law line.",
 };

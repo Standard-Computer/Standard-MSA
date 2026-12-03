@@ -68,7 +68,13 @@ export default async function EmbedAdminPage() {
   const iframeSnippet = embedIframeSnippet({ baseUrl });
   // The same resolver the public page and the embed use, so the preview
   // cannot claim something the visitor will not see.
-  const introPreview = resolveIntroParagraphs(settings.introText, mspValuesFrom(identity));
+  // `baseUrl` is reused as the deploy base (SHA-5805): the preview has to
+  // resolve {{msp_legal_url}} the way the live surface will, and this is
+  // the same host the snippet above names.
+  const introPreview = resolveIntroParagraphs(
+    settings.introText,
+    mspValuesFrom(identity, baseUrl),
+  );
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">

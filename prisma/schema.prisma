@@ -36,6 +36,23 @@ model MspIdentity {
   // may ever require this. The public /legal intro elides its contact clause
   // rather than printing a blank or a number we invented.
   phone      String?
+  // SHA-5805: the three install settings the bundled MSA brands itself from.
+  // Optional for the same reason `phone` is — SHA-4708's precedent — so an
+  // install that skipped onboarding keeps working and no public surface
+  // requires any of them.
+  //
+  // `supportEmail` backs {{msp_support_email}} and is deliberately NOT
+  // `email`: that one is the NOTIFICATION address (liveness alerts), and an
+  // agreement that tells a client to write to the alerting inbox is wrong.
+  supportEmail String?
+  // Backs {{msp_support_hours}}. Free text INCLUDING the timezone, because
+  // "9am-6pm" without a zone is not an answer. Never defaulted to a zone.
+  supportHours String?
+  // Backs {{msp_legal_url}}: the absolute public URL where this install
+  // publishes its agreements. Stored rather than derived because an MSP that
+  // embeds /legal on its own site has to be able to cite THAT page; the
+  // deploy-relative /legal is only the fallback. Unset cites nothing.
+  legalUrl     String?
   website    String?
   venue      String? // governing law / venue line, composed from the parts below
   logoUrl    String?

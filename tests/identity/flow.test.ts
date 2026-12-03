@@ -38,6 +38,9 @@ const INPUT = {
   ownerName: "Sean Kubin",
   email: "alerts@standardcomputer.com",
   phone: "555-0100",
+  supportEmail: "help@standardcomputer.com",
+  supportHours: "Mon-Fri 8am-5pm Central",
+  legalUrl: "https://www.standardcomputer.com/legal",
   website: "https://www.standardcomputer.com",
   venueState: "Lonoke County, AR",
   venueCountry: "USA",
@@ -67,7 +70,10 @@ test("complete: persists values, composes venue, clears the skip", async () => {
   assert.ok(row.onboardingCompletedAt);
   assert.equal(row.onboardingSkippedAt, null);
   // The skip created the row blank, so every field reports as a change.
-  assert.equal(changes.length, 9);
+  // 12 = the 9 original fields + SHA-5805's supportEmail, supportHours and
+  // legalUrl. The literal is the point: it goes stale, loudly, the next time
+  // a field is added without this flow being thought about.
+  assert.equal(changes.length, 12);
 
   // Still exactly ONE row — the singleton survived skip-then-complete.
   assert.equal(await prisma.mspIdentity.count(), 1);

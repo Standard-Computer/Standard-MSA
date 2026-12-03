@@ -29,6 +29,9 @@ export function toInput(row: MspIdentity | null): MspIdentityInput {
     ownerName: row?.ownerName ?? "",
     email: row?.email ?? "",
     phone: row?.phone ?? "",
+    supportEmail: row?.supportEmail ?? "",
+    supportHours: row?.supportHours ?? "",
+    legalUrl: row?.legalUrl ?? "",
     website: row?.website ?? "",
     venueState: row?.venueState ?? "",
     venueCountry: row?.venueCountry ?? "",
@@ -62,6 +65,12 @@ export async function saveIdentity(
     // phone is absent rather than an empty string the intro would have to
     // special-case.
     phone: next.phone || null,
+    // SHA-5805: the same "" -> NULL posture, for the same reason. An unset
+    // support address must be ABSENT so the renderer falls through to the
+    // labelled blank; an empty string would satisfy `??` and print nothing.
+    supportEmail: next.supportEmail || null,
+    supportHours: next.supportHours || null,
+    legalUrl: next.legalUrl || null,
     website: next.website,
     venueState: next.venueState,
     venueCountry: next.venueCountry,

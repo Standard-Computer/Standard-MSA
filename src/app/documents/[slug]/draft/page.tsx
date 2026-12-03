@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { prisma } from "@/lib/db";
 import { openDraft } from "@/lib/legal/authoringRules";
+import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { embedCss, renderEmbedBody } from "@/lib/legal/embedDocument";
 import { legalSettings } from "@/lib/legal/settings";
@@ -38,12 +39,21 @@ export default async function DraftEditorPage({
   // No open draft: the detail page is where one gets started.
   if (!draft) redirect(`/documents/${slug}`);
 
-  const [settings, identity] = await Promise.all([
+  const [settings, identity, deployBase] = await Promise.all([
     legalSettings(),
     prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } }),
+    // So the preview resolves {{msp_legal_url}} to the same thing the public
+    // page will (SHA-5805) — the preview's promise is that it shows what a
+    // reader gets, and a token that only resolves after publish breaks it.
+    pageOrigin(),
   ]);
   const defaults = parseVersionDefaults(draft.variablesJson);
-  const rendered = renderLegalBody(draft.bodyMarkdown, "public", mspValuesFrom(identity), defaults);
+  const rendered = renderLegalBody(
+    draft.bodyMarkdown,
+    "public",
+    mspValuesFrom(identity, deployBase),
+    defaults,
+  );
   const previewHtml = renderEmbedBody(rendered);
   const unresolved = [...new Set([...rendered.matchAll(UNSET_RE)].map((m) => m[1]))];
 

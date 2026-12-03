@@ -54,7 +54,10 @@ export async function documentVersionPdf(
   options: { readonly generatedAt?: Date; readonly requestOrigin?: string | null } = {},
 ): Promise<PdfDownload> {
   const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
-  const msp = mspValuesFrom(identity);
+  // The SAME origin the cover citation uses, so the body's
+  // {{msp_legal_url}} and the cover's source URL can never name two
+  // different hosts in one file (SHA-5805).
+  const msp = mspValuesFrom(identity, options.requestOrigin ?? null);
   const draft = version.publishedAt === null;
 
   const rendered = renderLegalBody(

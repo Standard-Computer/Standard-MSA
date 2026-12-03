@@ -21,6 +21,9 @@ const MSP: MspValues = {
   mspOwnerName: "Sean Kubin",
   mspEmail: "legal@standardcomputer.test",
   mspPhone: "555-0100",
+  mspSupportEmail: "help@standardcomputer.test",
+  mspSupportHours: "Mon-Fri 8am-5pm Central",
+  mspLegalUrl: "https://standardcomputer.test/legal",
   mspWebsite: "https://standardcomputer.test",
   venue: "Nebraska",
 };

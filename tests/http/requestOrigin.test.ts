@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  configuredOrigin,
   isUsableHost,
   originFromHeaders,
   requestOrigin,
@@ -159,6 +160,37 @@ test("APP_BASE_URL is normalised: trailing slash and path dropped, non-http reje
 
 test("nothing at all is null, not a guess", () => {
   assert.equal(originFromHeaders(headersFrom({})), null);
+});
+
+// configuredOrigin() — the deploy-level half (SHA-5805 review). Its callers
+// hash what they print, so its whole job is to be the answer the request
+// cannot move, WITHOUT losing the validation the header path applies.
+
+test("configuredOrigin() applies the same validation as the header path", () => {
+  assert.equal(configuredOrigin("https://msa.example.com/"), "https://msa.example.com");
+  assert.equal(configuredOrigin("https://msa.example.com/legal"), "https://msa.example.com");
+  // The production defect itself: a wildcard bind is not a reachable
+  // address, so it is refused here too rather than cited in a signed
+  // document. Null is the labelled blank, which is the intended answer.
+  assert.equal(configuredOrigin("https://0.0.0.0:8080"), null);
+  assert.equal(configuredOrigin("ftp://msa.example.com"), null);
+  assert.equal(configuredOrigin("not a url"), null);
+  assert.equal(configuredOrigin(""), null);
+  assert.equal(configuredOrigin(null), null);
+  assert.equal(configuredOrigin(undefined), null);
+});
+
+test("configuredOrigin() ignores every header a request could carry", () => {
+  // Not a tautology about this function: the assertion is that the two
+  // requests ARE distinguishable, and that only the header path tells them
+  // apart. That is the premise the send-document guard rests on.
+  const proxied = headersFrom({ "x-forwarded-host": "legal.acme.example", "x-forwarded-proto": "https" });
+  const local = headersFrom({ host: "localhost:3000" });
+  assert.notEqual(
+    originFromHeaders(proxied, { configuredBaseUrl: "https://msa.example.com" }),
+    originFromHeaders(local, { configuredBaseUrl: "https://msa.example.com" }),
+  );
+  assert.equal(configuredOrigin("https://msa.example.com"), "https://msa.example.com");
 });
 
 test("requestOrigin() on a real Request prefers the proxy over the bound URL", () => {
