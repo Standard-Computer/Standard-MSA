@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import type { EmailOutbound } from "@prisma/client";
 import { getEmailConfig } from "./config";
 import { getProvider } from "./registry";
-import { redactSecrets } from "./redact";
+import { redactSecrets, secretsFrom } from "./redact";
 import { appendOpenPixel, wrapLinks } from "./tracking";
 import { OUTBOUND_ID_HEADER, type OutboundPayload, type ResolvedEmailConfig } from "./types";
 
@@ -53,7 +53,7 @@ export async function attemptDelivery(
 ): Promise<{ sent: boolean }> {
   const provider = getProvider(config.provider);
   if (!provider) {
-    await recordFailure(outbound, `Unknown provider "${config.provider}".`, true);
+    await recordFailure(outbound, `Unknown provider "${config.provider}".`, config, true);
     return { sent: false };
   }
   const result = await provider.send(buildPayload(outbound, config), config);
@@ -73,19 +73,40 @@ export async function attemptDelivery(
     });
     return { sent: true };
   }
-  await recordFailure(outbound, result.error, result.permanent, provider.slug);
+  await recordFailure(outbound, result.error, config, result.permanent, provider.slug);
   return { sent: false };
 }
 
+/**
+ * Write one failed attempt onto the row.
+ *
+ * `config` is required rather than optional so this cannot be called without
+ * the secrets to redact against. `lastError` is durable AND rendered on
+ * Settings → Email, and since SHA-5815 the active credential may be a STORED
+ * one that redactSecrets() cannot find in process.env by itself — so the
+ * resolved secrets come in through secretsFrom(). An SMTP server that quotes
+ * the AUTH exchange back in its rejection is exactly the case this closes.
+ *
+ * This is deliberately a SECOND layer: all three adapters already redact
+ * against the same secrets before returning. Measured (SHA-5815 mutation
+ * round): removing either layer alone kills no test, because the other one
+ * catches it; removing both fails two tests in
+ * tests/email/stored-credential-e2e.test.ts. The layer is kept because the
+ * adapter contract is "never throws for delivery failures", not "never
+ * returns an unredacted string", and a fourth adapter is one file. The path
+ * with no second layer — an error that ESCAPED an adapter — is the sweep's
+ * catch below, and that one has its own test.
+ */
 async function recordFailure(
   outbound: EmailOutbound,
   error: string,
+  config: ResolvedEmailConfig,
   permanent: boolean,
   providerSlug?: string,
 ): Promise<void> {
   const attempts = outbound.attempts + 1;
   const exhausted = permanent || attempts >= MAX_ATTEMPTS;
-  const safeError = redactSecrets(error);
+  const safeError = redactSecrets(error, secretsFrom(config));
   await prisma.emailOutbound.update({
     where: { id: outbound.id },
     data: {
@@ -152,7 +173,10 @@ export async function processEmailQueue(limit = 20): Promise<{ attempted: number
       // abort the batch or strand this row in "sending".
       await prisma.emailOutbound.update({
         where: { id: outbound.id },
-        data: { status: "queued", lastError: redactSecrets(`Sweep error: ${String(err)}`) },
+        data: {
+          status: "queued",
+          lastError: redactSecrets(`Sweep error: ${String(err)}`, secretsFrom(state.config)),
+        },
       });
     }
   }
