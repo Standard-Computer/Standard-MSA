@@ -106,13 +106,42 @@ const BLANK_IDENTITY: MspValues = {
   venue: null,
 };
 
-test("the starter set ships: the two SHA-2970 documents and the SHA-4501 website terms", () => {
+test("the starter set ships: the SHA-2970 pair, the SHA-4501 terms and GH #42's second MSA", () => {
+  // The full (registry id, kind) pairing, in order — which REPLACES the
+  // sorted kind list this used to assert, and is tighter than it rather
+  // than looser. SHA-5853 / GH #42 adds a second msa-kind starter, so a
+  // sorted kind multiset can no longer be the pin; declaring the registry
+  // itself means a fourth starter reds here on purpose, which is the one
+  // line adding a starter is meant to cost (item E keeps the gallery itself
+  // data-driven so there is no UI change beside it).
+  //
+  // SHA-2970 put the MSA and the BAA in v1; SHA-4501 added the website terms
+  // for the no-known-client case, where continued use is the acceptance and
+  // there is nobody to sign; GH #42 added the contributed alternative MSA.
   assert.deepEqual(
-    STARTER_TEMPLATES.map((t) => t.kind).sort(),
-    // SHA-2970 put the MSA and the BAA in v1; SHA-4501 added the website
-    // terms for the no-known-client case, where continued use is the
-    // acceptance and there is nobody to sign.
-    ["hipaa-baa", "msa", "website-terms"],
+    STARTER_TEMPLATES.map((t) => ({ slug: t.slug, kind: t.kind })),
+    [
+      { slug: "msa", kind: "msa" },
+      { slug: "coastal-networks-msa", kind: "msa" },
+      { slug: "hipaa-baa", kind: "hipaa-baa" },
+      { slug: "website-terms", kind: "website-terms" },
+    ],
+  );
+  // Registry ids are distinct: starterTemplate() resolves by this, so a
+  // duplicate would silently shadow an entry rather than fail.
+  assert.equal(
+    new Set(STARTER_TEMPLATES.map((t) => t.slug)).size,
+    STARTER_TEMPLATES.length,
+    "two starters share a registry id",
+  );
+  // …and so are the document slugs they create, which are PUBLIC URLS fixed
+  // at creation. Two starters pointing at one slug would mean importing the
+  // second is refused by createDocument with a duplicate-slug conflict, i.e.
+  // a starter that can only ever be imported first.
+  assert.equal(
+    new Set(STARTER_TEMPLATES.map((t) => t.documentSlug)).size,
+    STARTER_TEMPLATES.length,
+    "two starters would import to the same document slug",
   );
   // The starter's title is the document's own name. It is NOT the same string
   // as documentKindLabel("msa") asserted above — that one labels the kind and

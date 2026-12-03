@@ -18,12 +18,28 @@
 //
 // ── WHAT WAS CHANGED, AND NOTHING ELSE ─────────────────────────────────────
 //
-// Exactly one class of change sits on top of the tokenized body, and the
-// value of this list is that it is EXHAUSTIVE — the next person to audit
-// the transcription reconciles to it rather than wondering whether they
-// found a class nobody wrote down.
+// TWO classes of change sit on top of the tokenized body, and the value of
+// this list is that it is EXHAUSTIVE — the next person to audit the
+// transcription reconciles to it rather than wondering whether they found a
+// class nobody wrote down. Both are markdown structure; no word of the
+// agreement is added, removed, reordered or re-cased by either.
 //
-// MARKDOWN SECTION HEADINGS, no words added, removed, reordered or re-cased.
+// THE DOCUMENT-TITLE HEADING. The body opens with `## Master Service
+// Agreement`, which the source does not have. The source opens straight
+// into "This Master Service Agreement (the "MSA" or "Terms") is by and
+// between …", so the four words in that heading are the name the agreement
+// gives itself in its own first sentence — not a title invented here.
+//
+// It is required rather than cosmetic: tests/legal/authoring.test.ts holds
+// every starter to `bodyMarkdown`'s first line being `## {title}`, because
+// ./templates.ts's title is hard-set into the published document as its
+// <h1> and PDF cover line and an operator cannot correct it, so a body that
+// named itself something else would publish a contract headed one thing and
+// self-described as another in the clause the client accepts. The heading
+// and ./templates.ts's `title` are therefore the same string by
+// construction, and the transcription test below pins that.
+//
+// THE MARKDOWN SECTION HEADINGS, no words added, removed or re-cased.
 // The source carries ZERO markdown headings: its thirty sections are plain
 // text lines opening "N." and tests/legal/authoring.test.ts holds every
 // starter to rendering an <h2>, because the page prints the document title
@@ -103,7 +119,9 @@ export const COASTAL_NETWORKS_MSA_DEFAULTS = {
   change_of_control_voting_equity_percent: "50",
 } as const satisfies Record<string, string>;
 
-export const COASTAL_NETWORKS_MSA_BODY = `This Master Service Agreement (the “MSA” or “Terms”) is by and between {{msp_legal_name}} dba {{msp_name}} (“MSP”) and the client identified in the applicable SOW (“Client”) (each a “Party” and collectively the “Parties”), and governs Client’s purchase from MSP of services (“Services”) and licenses for software, hardware, support and maintenance services, and/or subscription services (“Products”). Client engages MSP to provide the Services and Products set forth in one or more written or electronic statements of work or work orders executed by the Parties (each, a “SOW”) (such Services and Products, each a “Requested Service” and collectively the “Requested Services”). No Product or Service will be provided under these Terms without an executed SOW. Each SOW is incorporated into and made subject to these Terms; provided that, in the event of any conflict, the SOW will prevail. “Effective Date” means the effective date set forth in the applicable SOW or, if none is set forth, the date on which the applicable SOW is fully executed by both Parties, as indicated in its signature block.
+export const COASTAL_NETWORKS_MSA_BODY = `## Master Service Agreement
+
+This Master Service Agreement (the “MSA” or “Terms”) is by and between {{msp_legal_name}} dba {{msp_name}} (“MSP”) and the client identified in the applicable SOW (“Client”) (each a “Party” and collectively the “Parties”), and governs Client’s purchase from MSP of services (“Services”) and licenses for software, hardware, support and maintenance services, and/or subscription services (“Products”). Client engages MSP to provide the Services and Products set forth in one or more written or electronic statements of work or work orders executed by the Parties (each, a “SOW”) (such Services and Products, each a “Requested Service” and collectively the “Requested Services”). No Product or Service will be provided under these Terms without an executed SOW. Each SOW is incorporated into and made subject to these Terms; provided that, in the event of any conflict, the SOW will prevail. “Effective Date” means the effective date set forth in the applicable SOW or, if none is set forth, the date on which the applicable SOW is fully executed by both Parties, as indicated in its signature block.
 
 These Terms may be updated by MSP in accordance with Section 21 (Amendment). Non-material updates may be made by MSP by posting the updated version at {{msp_legal_url}} and providing Client with written notice. Material changes require a signed writing by both Parties, as further described in Section 21. Client is encouraged to review the Terms at the above URL periodically. MSP’s written notice of any non-material update will specify the effective date. If Client does not agree to a non-material update, Client may notify MSP in writing, and either Party may exercise its termination rights under the applicable SOW.
 

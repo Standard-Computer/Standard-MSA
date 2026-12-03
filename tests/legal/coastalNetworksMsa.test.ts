@@ -6,9 +6,13 @@
 // paragraph, a "tidied" title, a dropped clause — would reach a published
 // agreement with nothing to catch it. So the shipped module is held against
 // ./fixtures/coastal-networks-msa-tokenized.md, which is GH #42's first
-// comment's body byte-for-byte, and the ONLY difference the module is
-// allowed to have is the markdown-heading step src/lib/legal/
-// coastalNetworksMsa.ts's header documents.
+// comment's body byte-for-byte, and the ONLY differences the module is
+// allowed to have are the TWO markdown-structure steps src/lib/legal/
+// coastalNetworksMsa.ts's header documents: the thirty section-heading
+// splits, and the one document-title heading prepended to the whole body.
+//
+// Both are enumerated here as data, and the reconstruction in layer 3 is
+// what makes "only these two" a measurement rather than a claim.
 //
 // ── WHY IT IS BUILT THIS WAY ────────────────────────────────────────────────
 //
@@ -58,6 +62,7 @@ import {
   COASTAL_NETWORKS_MSA_BODY,
   COASTAL_NETWORKS_MSA_DEFAULTS,
 } from "../../src/lib/legal/coastalNetworksMsa";
+import { starterTemplate } from "../../src/lib/legal/templates";
 import { hasRawTokens, renderLegalBody } from "../../src/lib/legal/variables";
 
 const FIXTURE = readFileSync(
@@ -127,9 +132,54 @@ test("the four draft defaults are the source document's own figures", () => {
   }
 });
 
+// ── The document-title heading (the second enumerated change) ───────────────
+
+/**
+ * The one line the module prepends to the whole body.
+ *
+ * Held as a literal rather than read off the body, so that a change to the
+ * body's opening reds here instead of silently redefining what "the title
+ * heading" means for every test below that steps over it.
+ */
+const TITLE_HEADING = "## Master Service Agreement";
+
+test("the body opens with the document-title heading, and it IS the starter's title", () => {
+  const lines = COASTAL_NETWORKS_MSA_BODY.split("\n");
+  assert.equal(lines[0], TITLE_HEADING);
+  assert.equal(lines[1], "", "the title heading is not followed by a blank line");
+
+  // The construction claim in the module header: the heading and
+  // templates.ts's title are the same string. authoring.test.ts enforces
+  // this across every starter; pinned here too because THIS body is the one
+  // whose title had to be chosen rather than inherited from a source
+  // heading, and the two files can only drift apart in one direction.
+  const starter = starterTemplate("coastal-networks-msa");
+  assert.ok(starter, "the contributed starter is not registered");
+  assert.equal(TITLE_HEADING, `## ${starter.title}`);
+
+  // And the title is the name the agreement gives ITSELF in its first
+  // sentence — the reason these four words are not an invention. The
+  // fixture, which has no heading at all, is where that sentence lives.
+  assert.ok(
+    FIXTURE.startsWith(`This ${starter.title} (`),
+    "the title is not the name the source document opens by giving itself",
+  );
+});
+
+/**
+ * The body with the prepended title heading and its blank line removed —
+ * i.e. the body as the fixture's own content, for the comparisons below.
+ */
+function withoutTitleHeading(body: string): string {
+  const lines = body.split("\n");
+  assert.equal(lines[0], TITLE_HEADING, "the body does not open with the title heading");
+  assert.equal(lines[1], "", "the title heading is not followed by a blank line");
+  return lines.slice(2).join("\n");
+}
+
 // ── Layer 1: content fidelity ───────────────────────────────────────────────
 
-/** The heading markers the one permitted step adds, and nothing else. */
+/** The heading markers the permitted steps add, and nothing else. */
 const HEADING_MARKER = /^#{2,3} /;
 
 /** The complement of whitespace: what the words actually are. */
@@ -150,7 +200,9 @@ test("content fidelity: the words, tokens and punctuation are the fixture's, in 
   // changed word, an added or deleted clause and a reordering each fail,
   // while the heading step's line splits (which only move whitespace) do
   // not. Layer 3 is what holds the whitespace itself.
-  const shipped = nonWhitespace(withoutHeadingMarkers(COASTAL_NETWORKS_MSA_BODY));
+  const shipped = nonWhitespace(
+    withoutHeadingMarkers(withoutTitleHeading(COASTAL_NETWORKS_MSA_BODY)),
+  );
   const source = nonWhitespace(FIXTURE);
   if (shipped !== source) {
     // A 61k-character inequality is unreadable as an assert diff, so point
@@ -385,11 +437,14 @@ test("every line the heading step did not touch is byte-identical in the body", 
 
 // ── Layer 3: the whole transcription ────────────────────────────────────────
 
-test("the body IS the fixture plus the thirty enumerated heading splits, exactly", () => {
+test("the body IS the fixture plus the title heading and the thirty splits, exactly", () => {
   const { sections } = partitionNumberedLines();
   const promoted = new Map(sections.map((s) => [s.line, s]));
 
-  const rebuilt: string[] = [];
+  // Both enumerated changes, applied in order: the title heading first,
+  // then each section split. Anything else in the body fails the equality
+  // below, which is what makes the module header's list exhaustive.
+  const rebuilt: string[] = [TITLE_HEADING, ""];
   for (const line of FIXTURE.split("\n")) {
     const source = promoted.get(line);
     if (!source) {
@@ -406,7 +461,7 @@ test("the body IS the fixture plus the thirty enumerated heading splits, exactly
   assert.equal(
     rebuilt.join("\n"),
     COASTAL_NETWORKS_MSA_BODY,
-    "the shipped body is not the fixture with exactly the enumerated splits applied",
+    "the shipped body is not the fixture with exactly the enumerated changes applied",
   );
 });
 
@@ -429,10 +484,11 @@ const DEPLOYER = mspValuesFrom({
 
 test("the body renders through the public pipeline, with headings and its own figures", () => {
   // authoring.test.ts holds every entry of STARTER_TEMPLATES to these bars,
-  // and will hold this body to them once the starter entry lands. Until then
-  // nothing exercises the module at all, so the bars are applied here to the
-  // export directly — a transcription that cannot render is not shippable,
-  // and finding that out at the starter-entry commit would be late.
+  // and now that the starter entry has landed it holds this body too. Kept
+  // here as well, on the EXPORT rather than on the registry entry: these are
+  // properties of the transcription, and they should red here — next to the
+  // fixture that explains them — rather than only in the file that happens
+  // to iterate the gallery.
   const rendered = renderLegalBody(
     COASTAL_NETWORKS_MSA_BODY,
     "public",
@@ -442,13 +498,13 @@ test("the body renders through the public pipeline, with headings and its own fi
   assert.ok(!hasRawTokens(rendered), "a raw {{token}} survived rendering");
   assert.ok(!rendered.includes("[unset:"), "a labelled blank under a full identity");
 
-  // The heading step exists for exactly this assertion.
+  // The heading steps exist for exactly this assertion.
   const html = markdownToEmbedHtml(rendered);
   assert.ok(html.includes("<h2"), "the rendered HTML has no section headings");
   assert.equal(
     (html.match(/<h2/g) ?? []).length,
-    PROMOTED_SECTIONS.length,
-    "the rendered HTML does not carry one h2 per promoted section",
+    PROMOTED_SECTIONS.length + 1,
+    "the rendered HTML does not carry one h2 per promoted section plus the title",
   );
 
   // The defaults reach the text, which is what makes them terms rather than

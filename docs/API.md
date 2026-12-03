@@ -137,6 +137,46 @@ Rules the endpoints enforce (scope `documents:write`):
   numbers only count up.
 - A duplicate slug is a `conflict` 409.
 
+### One MSA in force at a time (GH #42)
+
+An install may have several MSA *starters* available, but only one published
+`msa`-kind document in force — two current master agreements is two answers
+to "what did I agree to". Publishing a second one therefore needs the
+decision stated explicitly:
+
+```sh
+# Another MSA is already published -> nothing happens.
+curl -s -X POST -H "$AUTH" "$BASE/documents/master-service-agreement/versions/1/publish"
+# -> 409 { "error": { "code": "conflict",
+#            "message": "“Managed Services Agreement” (/legal/msa) is the MSA currently in force…",
+#            "details": [ { "path": "retirePrevious", "message": "Set retirePrevious: true…" } ] } }
+
+# Say so, and the previous one is retired in the SAME transaction.
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"retirePrevious":true}' \
+  "$BASE/documents/master-service-agreement/versions/1/publish"
+# -> 200 { …, "retired": { "slug": "msa", "title": "Managed Services Agreement" } }
+```
+
+- Without `retirePrevious`, the 409 writes **nothing** — the draft stays a
+  draft and the agreement in force stays in force. `error.details[0].path`
+  is `retirePrevious`, so a tool can branch on it and retry.
+- `retired` on a 200 names what was superseded, or is `null` when nothing
+  was. Passing `retirePrevious` when there is no conflict retires nothing.
+- Retiring is **not** unpublishing. The superseded document keeps its
+  `publishedAt` and its citable `publicId`, keeps its whole version history,
+  and stays readable at `/legal/{slug}` and `/legal/{slug}/{version}`
+  labelled superseded — a client who accepted it can still cite and download
+  it. What changes is that it no longer appears in the in-force list
+  (`/legal`, the embed, the send picker, `GET /documents`'s published reads).
+- The rule is **per kind**, and today only `msa` has it. Publishing a
+  `hipaa-baa` or `website-terms` retires nothing, two BAAs can be in force at
+  once, and a new version of the *same* MSA is an ordinary publish.
+- Republishing an already-published version stays an idempotent no-op and
+  retires nothing, whatever `retirePrevious` says.
+- The same rule governs the `/documents` operator screen, which asks for a
+  confirmation naming the agreement in force. There is no door that skips it.
+
 ## Webhooks
 
 Subscribe once and react to lifecycle events instead of polling:

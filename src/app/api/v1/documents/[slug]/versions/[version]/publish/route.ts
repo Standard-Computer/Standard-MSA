@@ -11,7 +11,7 @@ import { apiHandler } from "@/lib/api/handler";
 import { intPathParam } from "@/lib/api/params";
 import { PublishSchema } from "@/lib/api/schemas";
 import { serializeDocument, serializeDocumentVersion } from "@/lib/api/serializers";
-import { markPublished } from "@/lib/legal/authoring";
+import { publishWithExclusivity } from "@/lib/legal/authoring";
 import { prisma } from "@/lib/db";
 import { sendUpdateNotice } from "@/lib/sends/notices";
 
@@ -30,8 +30,30 @@ export const POST = apiHandler(
     if (!version) throw new ApiError("not_found", "No such document version.");
 
     // SHA-3086: shared with the /documents operator screen via
-    // markPublished, so "published" means one thing on both surfaces.
-    const { version: published, alreadyPublished } = await markPublished(doc, version);
+    // publishWithExclusivity, so "published" means one thing on both
+    // surfaces — including SHA-5853's one-MSA-in-force rule, which an
+    // API-only check here would otherwise let a client walk around.
+    //
+    // The API asks for the decision EXPLICITLY (`retirePrevious`) where the
+    // UI asks the operator to confirm it. Same rule, same transaction; the
+    // difference is only how consent is expressed, because a 409 is the only
+    // way to ask a program a question.
+    const result = await publishWithExclusivity(doc, version, {
+      retirePrevious: body.retirePrevious ?? false,
+    });
+    if (!result.ok) {
+      throw new ApiError("conflict", result.message, {
+        details: [
+          {
+            path: "retirePrevious",
+            message:
+              `Set retirePrevious: true to supersede "${result.conflict.slug}" and publish this ` +
+              "version. Nothing was published.",
+          },
+        ],
+      });
+    }
+    const { version: published, alreadyPublished, retired } = result;
 
     let notices: { ok: boolean; notified: number; skipped: number; error: string | null } | null =
       null;
@@ -51,6 +73,10 @@ export const POST = apiHandler(
         document: serializeDocument(doc, published.version),
         version: serializeDocumentVersion(published),
         alreadyPublished,
+        // Reported rather than silent: a caller that passed retirePrevious
+        // needs to know WHICH agreement it superseded, and null is the
+        // answer that says "nothing was retired".
+        retired: retired ? { slug: retired.slug, title: retired.title } : null,
         notices,
       },
     };

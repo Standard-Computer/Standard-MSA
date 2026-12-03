@@ -23,6 +23,7 @@ export default async function LegalDocumentPage({
   const published = await publishedDocument(slug);
   if (!published) notFound();
   const { doc, current, history } = published;
+  const retired = doc.retiredAt !== null;
 
   const [settings, identity, deployBase] = await Promise.all([
     legalSettings(),
@@ -48,6 +49,24 @@ export default async function LegalDocumentPage({
         </Link>
       </p>
       <h1 className="mt-2 text-2xl font-bold">{doc.title}</h1>
+      {/* SUPERSEDED (SHA-5853 / GH #42). This agreement has been replaced by a
+          later one of the same kind, so /legal no longer lists it — but it
+          was published, it may have been accepted, and its version IDs are
+          citable, so the URL keeps answering. Said ABOVE the text rather
+          than in the footer: a reader who lands here from an old link or an
+          accepted copy has to learn it before they read the terms, not
+          after. The replacement is not named: which agreement supersedes
+          this one is a question for the MSP, not an inference from kind. */}
+      {retired ? (
+        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">This agreement has been superseded.</p>
+          <p className="mt-1">
+            It is kept here because it was published and may have been accepted — the text below is
+            what it said, and every version remains citable. For the agreement currently in force,
+            see <Link href="/legal" className="underline">all agreements</Link>.
+          </p>
+        </div>
+      ) : null}
       <p className="mt-1 text-sm text-slate-500">
         v{current.version}
         {current.publishedAt ? ` · effective ${current.publishedAt.toISOString().slice(0, 10)}` : ""}
@@ -81,7 +100,8 @@ export default async function LegalDocumentPage({
             {current.publishedAt
               ? ` · effective ${current.publishedAt.toISOString().slice(0, 10)}`
               : ""}
-            {current.publicId ? ` · ID ${current.publicId}` : ""} · in force today
+            {current.publicId ? ` · ID ${current.publicId}` : ""}
+            {retired ? " · the last version before this agreement was superseded" : " · in force today"}
           </li>
           {history.map((v) => (
             <li key={v.id}>

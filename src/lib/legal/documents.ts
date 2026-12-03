@@ -16,14 +16,39 @@ export type PublishedDocument = {
   history: LegalDocumentVersion[];
 };
 
+// Whether a document is SUPERSEDED is read off `doc.retiredAt` rather than
+// carried as a second boolean here (SHA-5853 / GH #42). One field, one
+// source of truth: a `retired` flag beside the timestamp it is derived from
+// is a thing that can disagree with it, and both of these reach pages.
+
+function toPublished(d: LegalDocument & { versions: LegalDocumentVersion[] }): PublishedDocument {
+  return { doc: d, current: d.versions[0], history: d.versions.slice(1) };
+}
+
+// RETIRED DOCUMENTS AND THE TWO READS (SHA-5853 / GH #42). An install
+// publishes one MSA at a time, so publishing a second one retires the first.
+// "Retired" means superseded, and it is NOT the same as unpublished:
+//
+//   • publishedDocuments() — every LIST surface: /legal, the embed, the send
+//     picker — excludes it, because those answer "what is in force".
+//   • publishedDocument(slug) and publishedVersion(slug, version) still
+//     return it, because those answer "what does this URL say". A customer
+//     may have accepted it, cited its publicId, or merely bookmarked it, and
+//     hard-404ing a URL that has already been published is the one thing
+//     this module must never do. The pages label it superseded instead.
+//
+// So the exclusion lives in publishedDocuments() alone, and the by-slug read
+// below no longer goes through it.
+
 /**
- * Every document with at least one published version, with its current
- * version and published history. Type-agnostic by principle 1: the MSA, the
- * HIPAA BAA and any type an MSP adds all come back from this one read —
- * never a hard-coded slug.
+ * Every document IN FORCE: at least one published version and not retired,
+ * with its current version and published history. Type-agnostic by principle
+ * 1: the MSA, the HIPAA BAA and any type an MSP adds all come back from this
+ * one read — never a hard-coded slug.
  */
 export async function publishedDocuments(): Promise<PublishedDocument[]> {
   const docs = await prisma.legalDocument.findMany({
+    where: { retiredAt: null },
     orderBy: { id: "asc" },
     include: {
       versions: {
@@ -32,19 +57,28 @@ export async function publishedDocuments(): Promise<PublishedDocument[]> {
       },
     },
   });
-  return docs
-    .filter((d) => d.versions.length > 0)
-    .map((d) => ({
-      doc: d,
-      current: d.versions[0],
-      history: d.versions.slice(1),
-    }));
+  return docs.filter((d) => d.versions.length > 0).map(toPublished);
 }
 
-/** One published document by slug, or null (drafts stay invisible). */
+/**
+ * One published document by slug, or null (drafts stay invisible).
+ *
+ * INCLUDES a retired document, flagged `retired` — its URL has been
+ * published, so it keeps answering. Its own read rather than a filter over
+ * publishedDocuments(), which is the in-force list.
+ */
 export async function publishedDocument(slug: string): Promise<PublishedDocument | null> {
-  const all = await publishedDocuments();
-  return all.find((p) => p.doc.slug === slug) ?? null;
+  const doc = await prisma.legalDocument.findUnique({
+    where: { slug },
+    include: {
+      versions: {
+        where: { publishedAt: { not: null } },
+        orderBy: { version: "desc" },
+      },
+    },
+  });
+  if (!doc || doc.versions.length === 0) return null;
+  return toPublished(doc);
 }
 
 /** A specific PUBLISHED version of a document, or null. */

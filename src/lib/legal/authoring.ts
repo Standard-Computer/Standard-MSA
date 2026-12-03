@@ -176,8 +176,28 @@ export async function markPublished(
   if (version.publishedAt !== null) {
     return { version, alreadyPublished: true };
   }
+  const published = await publishVersionRow(prisma, doc, version);
+  await enqueueWebhookEvent("document.published", {
+    document: { slug: doc.slug, title: doc.title, version: published.version },
+  });
+  return { version: published, alreadyPublished: false };
+}
+
+/** A Prisma client or an open transaction — the row write is the same either way. */
+type Db = Pick<typeof prisma, "legalDocumentVersion">;
+
+/**
+ * The publish row-write itself, so that it can run alone (markPublished) or
+ * inside the retire-and-publish transaction below WITHOUT the two growing
+ * separate rules about publishedAt and publicId.
+ */
+async function publishVersionRow(
+  db: Db,
+  doc: Pick<LegalDocument, "slug">,
+  version: LegalDocumentVersion,
+): Promise<LegalDocumentVersion> {
   const now = new Date();
-  const published = await prisma.legalDocumentVersion.update({
+  return db.legalDocumentVersion.update({
     where: { id: version.id },
     data: {
       publishedAt: now,
@@ -186,8 +206,159 @@ export async function markPublished(
       publicId: version.publicId ?? publicVersionId(doc.slug, version.version, now),
     },
   });
-  await enqueueWebhookEvent("document.published", {
-    document: { slug: doc.slug, title: doc.title, version: published.version },
+}
+
+// ── One agreement of a kind in force at a time (SHA-5853 / GH #42) ──────────
+//
+// An install may BUNDLE two MSA starters; it may only have one MSA PUBLISHED.
+// Sean's acceptance criterion is about what a client can find at /legal — two
+// current master agreements is two answers to "what did I agree to" — so the
+// rule belongs at publish, which is the single moment a document becomes
+// public, and NOT in the starter array or the gallery.
+//
+// It lives here rather than in either caller because there are two doors into
+// publishing: the operator screen (publishDraftAction) and POST
+// /api/v1/documents/{slug}/versions/{version}/publish. A check in the UI
+// alone would leave the API a silent bypass of the criterion, which is the
+// specific failure this function exists to make impossible.
+//
+// HOW IT RETIRES. Setting retiredAt on the superseded DOCUMENT, never
+// touching its versions: publishedAt stays set and publicId stays as issued,
+// so every version a customer may already have accepted and cited stays
+// readable at /legal/{slug}/{version} with its own ID. See the schema comment
+// on LegalDocument.retiredAt.
+
+/**
+ * The kinds held to one-in-force-at-a-time.
+ *
+ * A LIST, not a hard-coded "msa" at the call site, so the rule reads as a
+ * property of a kind. It is deliberately short: publishing a BAA must not
+ * retire an MSA, and two BAAs for two covered entities are a normal thing to
+ * have published at once.
+ */
+export const EXCLUSIVE_KINDS: readonly string[] = ["msa"];
+
+export function isExclusiveKind(kind: string): boolean {
+  return EXCLUSIVE_KINDS.includes(kind);
+}
+
+export type PublishWithExclusivityResult =
+  | {
+      ok: true;
+      version: LegalDocumentVersion;
+      alreadyPublished: boolean;
+      /** The document this publish superseded, when it superseded one. */
+      retired: LegalDocument | null;
+    }
+  | {
+      ok: false;
+      reason: "active_conflict";
+      /** The document already in force, named so a caller can offer the choice. */
+      conflict: LegalDocument;
+      message: string;
+    };
+
+/**
+ * The document of `kind` that is currently in force, other than `exceptId`.
+ *
+ * "In force" is three conditions, and all three matter: not retired, and at
+ * least one PUBLISHED version (a document whose only version is a draft has
+ * no public existence, so it conflicts with nothing). `exceptId` is what
+ * makes publishing v2 of the current MSA an ordinary publish rather than a
+ * conflict with itself.
+ */
+async function activeDocumentOfKind(
+  db: Pick<typeof prisma, "legalDocument">,
+  kind: string,
+  exceptId: number,
+): Promise<LegalDocument | null> {
+  return db.legalDocument.findFirst({
+    where: {
+      kind,
+      retiredAt: null,
+      id: { not: exceptId },
+      versions: { some: { publishedAt: { not: null } } },
+    },
+    orderBy: { id: "asc" },
   });
-  return { version: published, alreadyPublished: false };
+}
+
+/** The document of an exclusive kind already in force, or null. For callers that ask first. */
+export async function activeConflict(
+  doc: Pick<LegalDocument, "id" | "kind">,
+): Promise<LegalDocument | null> {
+  if (!isExclusiveKind(doc.kind)) return null;
+  return activeDocumentOfKind(prisma, doc.kind, doc.id);
+}
+
+/**
+ * Publish a version, enforcing the one-in-force rule for exclusive kinds.
+ *
+ * Refuses rather than guesses: with another MSA in force and no
+ * `retirePrevious`, nothing is written and the conflicting document comes
+ * back so the caller can name it. With `retirePrevious`, the retire and the
+ * publish are ONE transaction — there is no instant in which an install has
+ * two current MSAs, and none in which it has none.
+ *
+ * Publishing also clears the published document's OWN retiredAt, in that same
+ * transaction: an operator who supersedes an agreement and later publishes a
+ * new version of it has put it back in force, and leaving it flagged
+ * superseded would hide a document that /legal is actively serving.
+ */
+export async function publishWithExclusivity(
+  doc: Pick<LegalDocument, "id" | "slug" | "title" | "kind">,
+  version: LegalDocumentVersion,
+  options: { retirePrevious?: boolean } = {},
+): Promise<PublishWithExclusivityResult> {
+  // Idempotent, and FIRST: republishing an already-published version is a
+  // reported no-op on both doors today, and it must not start retiring
+  // things. Nothing is written on this path.
+  if (version.publishedAt !== null) {
+    return { ok: true, version, alreadyPublished: true, retired: null };
+  }
+
+  if (!isExclusiveKind(doc.kind)) {
+    const { version: published } = await markPublished(doc, version);
+    return { ok: true, version: published, alreadyPublished: false, retired: null };
+  }
+
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Read inside the transaction, so the conflict cannot be retired or
+    // created by another writer between the check and the write. SQLite
+    // serialises writers, which is what the one-open-draft check above
+    // relies on too.
+    const conflict = await activeDocumentOfKind(tx, doc.kind, doc.id);
+    if (conflict && !options.retirePrevious) {
+      return { ok: false as const, conflict };
+    }
+    const retired = conflict
+      ? await tx.legalDocument.update({
+          where: { id: conflict.id },
+          data: { retiredAt: new Date() },
+        })
+      : null;
+    const published = await publishVersionRow(tx, doc, version);
+    await tx.legalDocument.update({ where: { id: doc.id }, data: { retiredAt: null } });
+    return { ok: true as const, version: published, retired };
+  });
+
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      reason: "active_conflict",
+      conflict: outcome.conflict,
+      message:
+        `“${outcome.conflict.title}” (/legal/${outcome.conflict.slug}) is the ` +
+        `${outcome.conflict.kind.toUpperCase()} currently in force. An install publishes one ` +
+        `${outcome.conflict.kind.toUpperCase()} at a time, so publishing this one retires it. ` +
+        `It stays readable at /legal/${outcome.conflict.slug}, labelled superseded.`,
+    };
+  }
+
+  // AFTER the commit, never inside it: a webhook that announced a publish a
+  // rolled-back transaction never made would be unretractable.
+  await enqueueWebhookEvent("document.published", {
+    document: { slug: doc.slug, title: doc.title, version: outcome.version.version },
+  });
+  return { ok: true, version: outcome.version, alreadyPublished: false, retired: outcome.retired };
 }

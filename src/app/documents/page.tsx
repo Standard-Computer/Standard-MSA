@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { prisma } from "@/lib/db";
 import { documentKindLabel, openDraft } from "@/lib/legal/authoringRules";
-import { STARTER_TEMPLATES, TEMPLATE_DISCLAIMER } from "@/lib/legal/templates";
+import { importableStarters, TEMPLATE_DISCLAIMER } from "@/lib/legal/templates";
 import { requireOperator } from "@/lib/auth/page";
 import { importTemplateAction } from "./actions";
 
@@ -22,8 +22,9 @@ export default async function DocumentsPage({
     orderBy: { id: "asc" },
     include: { versions: { orderBy: { version: "desc" } } },
   });
-  const existingSlugs = new Set(docs.map((d) => d.slug));
-  const importable = STARTER_TEMPLATES.filter((t) => !existingSlugs.has(t.slug));
+  // Which starters are still offerable is a property of the registry, not of
+  // this screen (SHA-5853 / GH #42 item E) — see importableStarters().
+  const importable = importableStarters(docs.map((d) => d.slug));
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-12">
@@ -103,23 +104,46 @@ export default async function DocumentsPage({
         </ul>
       )}
 
+      {/* THE GALLERY (SHA-5853 / GH #42 item E). Driven entirely from
+          STARTER_TEMPLATES: the label, the one-line description and the
+          default badge are all fields on the entry, and the card below names
+          no starter. So a fourth template is a new module plus one array
+          entry, with no change to this file — which is the property Sean
+          asked for, and tests/legal/gallery.test.ts is what holds it. */}
       {importable.length > 0 ? (
         <section className="mt-10 rounded-lg border border-amber-300 bg-amber-50 p-4">
           <h2 className="text-sm font-semibold text-amber-900">Starter templates</h2>
           <p className="mt-1 text-sm text-amber-800">{TEMPLATE_DISCLAIMER}</p>
-          <div className="mt-3 flex flex-wrap gap-3">
+          <ul className="mt-3 space-y-3">
             {importable.map((t) => (
-              <form key={t.slug} action={importTemplateAction}>
-                <input type="hidden" name="template" value={t.slug} />
-                <button
-                  type="submit"
-                  className="rounded-md border border-amber-400 bg-white px-4 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100"
-                >
-                  Import {t.title} as a draft
-                </button>
-              </form>
+              <li key={t.slug} className="rounded-md border border-amber-200 bg-white p-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-sm font-medium text-slate-900">{t.galleryLabel}</span>
+                  <span className="shrink-0 text-xs text-slate-500">
+                    {t.isDefault ? "Default · " : ""}
+                    {documentKindLabel(t.kind)}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm text-slate-600">{t.description}</p>
+                {/* What the import will actually create, shown before it is
+                    clicked: the slug is a public URL and is fixed at
+                    creation, so an operator choosing between two MSAs can
+                    see which one they are about to put at which path. */}
+                <p className="mt-1 text-xs text-slate-500">
+                  Creates “{t.title}” at /legal/{t.documentSlug}
+                </p>
+                <form action={importTemplateAction} className="mt-2">
+                  <input type="hidden" name="template" value={t.slug} />
+                  <button
+                    type="submit"
+                    className="rounded-md border border-amber-400 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
+                  >
+                    Import as a draft
+                  </button>
+                </form>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       ) : null}
     </main>

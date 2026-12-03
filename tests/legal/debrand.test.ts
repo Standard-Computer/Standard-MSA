@@ -23,13 +23,35 @@
 // meant re-pinning a hash that GH #35 froze, and the next reader could no
 // longer tell which issue owns which needle.
 //
-// The two lists differ in one way that matters, and it is the whole reason
-// CONTRIBUTOR_NEEDLES is not simply appended to FORBIDDEN: GH #42 permits
-// the contributing firm's trading name in exactly one place — the gallery
-// TITLE of its starter, which is a label on a template, not text in a
-// document. That one carve-out is `PERMITTED_LABEL` below, and like
-// `stripComments` it is an instrument that could blind the scan, so it is
-// proved against a planted leak before it is trusted.
+// WHERE THE SECOND LIST APPLIES, and why that is not "everywhere". The
+// contributor's trading name is a PERMITTED literal in this repo: it is the
+// gallery label of its starter (`galleryLabel` in src/lib/legal/
+// templates.ts), which is how an operator choosing between two MSAs knows
+// which is which. So CONTRIBUTOR_NEEDLES is not added to the SOURCE_ROOTS
+// text scan, which stays GH #35's.
+//
+// It applies, FLAT AND WITH NO EXEMPTION, to the PUBLISHED DOCUMENT: the
+// title, the document slug, the body, the defaults, the rendered page and
+// the PDF. That is the line, and it is a line rather than a carve-out
+// because src/lib/legal/templates.ts separates the two identities at the
+// type level — `slug`/`galleryLabel`/`description` are operator-facing,
+// `documentSlug`/`title` are the document's. Nothing has to be excised from
+// a scan here, because the branded string never enters a published surface
+// in the first place.
+//
+// An earlier revision of this file did it the other way: one needle list
+// with the label excised before every scan. That is rejected and must not
+// come back. `title` and `documentSlug` are both HARD-SET into the published
+// document by importTemplateAction with no operator edit on the path, so
+// they become the <h1>, the PDF cover, the embed heading and the public URL
+// — and an exemption for "the exact declared starter title" would have
+// legalised precisely the leak the acceptance criterion forbids, in the one
+// place no operator could correct it.
+//
+// PRESENCE, NOT ONLY ABSENCE. The label must also BE on the picker. An
+// absence-only fence passes if the gallery stops rendering the label at all,
+// which would be a regression that reads as a pass — so the arm below
+// asserts both directions.
 //
 // ── THE TRAP THIS FILE IS BUILT AROUND ──────────────────────────────────────
 //
@@ -97,56 +119,37 @@ const FORBIDDEN: readonly string[] = [
  * GH #42's needles: the legal name, trading name, public domain and home
  * state of the firm that contributed the second MSA starter.
  *
- * Assembled from fragments for the same reason as FORBIDDEN above, and the
- * state is split mid-word for the same reason the two town names are — a
- * human grepping for it must not land in this file and then have to work out
- * whether the hit is a real leak.
+ * WRITTEN AS PLAIN LITERALS, unlike FORBIDDEN above, and the difference is
+ * deliberate. FORBIDDEN is held as fragments so that a repo-wide grep for a
+ * leak does not land in this file — its needles must appear NOWHERE. These
+ * four are not in that position: the trading name is a permitted literal in
+ * src/lib/legal/templates.ts (it is the starter's gallery label), so a grep
+ * for it has legitimate hits anyway and fragmenting would buy nothing while
+ * costing every reader the ability to see what the list says.
  *
  * The body as contributed is already tokenized, so none of these should
- * appear anywhere; this list is what notices if a later edit to the
- * transcription puts one back.
+ * reach a published surface; this list is what notices if a later edit to
+ * the transcription, the title or the slug puts one back.
  */
-const CONTRIBUTOR_LEGAL_NAME = ["Coastal", "Network", "Services"].join(" ");
-const CONTRIBUTOR_TRADING_NAME = ["Coastal", "Networks"].join(" ");
+const CONTRIBUTOR_LEGAL_NAME = "Coastal Network Services";
+const CONTRIBUTOR_TRADING_NAME = "Coastal Networks";
 
 const CONTRIBUTOR_NEEDLES: readonly string[] = [
   CONTRIBUTOR_LEGAL_NAME,
   CONTRIBUTOR_TRADING_NAME,
-  [["coastal", "networks"].join("-"), "com"].join("."),
-  ["Flor", "ida"].join(""),
+  "coastal-networks.com",
+  "Florida",
 ];
 
 /**
- * The ONE occurrence GH #42 permits: the gallery title of the contributed
- * starter. A title is a label on a template in a picker, not text inside a
- * published document, and the issue says so explicitly.
+ * The operator-facing gallery label of the contributed starter.
  *
- * Excised before scanning rather than exempted per-file, because the title
- * does not stay in one place — it is a string in `templates.ts`, it is
- * printed into the PDF header by `renderPdf`, and it reaches the gallery
- * page. Carving out the file would have meant carving out all three and
- * hoping nobody added a fourth.
- *
- * The residual hole is deliberate and bounded: source or output that says
- * this exact three-word label in some other context also passes. Anything
- * else carrying the trading name does not — proved below.
+ * NOT an exemption — nothing is excised anywhere for it. It is read here so
+ * that the presence arm can assert the two directions that matter: this
+ * string IS what the picker offers, and it is NOT reachable from any
+ * published surface.
  */
-const PERMITTED_LABEL = [CONTRIBUTOR_TRADING_NAME, "MSA"].join(" ");
-
-/** The slug GH #42 part D gives the contributed starter. */
-const CONTRIBUTED_SLUG = [["coastal", "networks"].join("-"), "msa"].join("-");
-
-/** Both lists. Every surface below is scanned against all of them. */
-const ALL_NEEDLES: readonly string[] = [...FORBIDDEN, ...CONTRIBUTOR_NEEDLES];
-
-/**
- * Drop the permitted label so the trading name inside it is not read as a
- * leak. Replaced with a space, never with "", so that excision cannot splice
- * two halves of surrounding text into something that looks like a needle.
- */
-function exceptPermittedLabel(haystack: string): string {
-  return haystack.split(PERMITTED_LABEL).join(" ");
-}
+const CONTRIBUTED_REGISTRY_ID = "coastal-networks-msa";
 
 test("the forbidden list is the frozen GH #35 list, and no needle is literal", () => {
   // The list's CONTENT is pinned by hash rather than by comparing each entry
@@ -169,12 +172,14 @@ test("the forbidden list is the frozen GH #35 list, and no needle is literal", (
   // decide whether each hit is real. So this file may not contain any needle
   // contiguously — not in code, and not in its own prose.
   //
-  // Scoped to ALL_NEEDLES, not to FORBIDDEN: GH #42's list has to obey the
-  // same rule, and that includes the prose added for it. Writing "the
-  // contributing firm's trading name" in a comment is the cost of this, and
-  // it is cheaper than a grep nobody can trust.
+  // FORBIDDEN only, deliberately. GH #42's needles are NOT held to this,
+  // because the trading name among them is a permitted literal elsewhere in
+  // the repo (the starter's gallery label), so a grep for it has real hits
+  // regardless and this file hiding its own copy would make the list
+  // unreadable for no gain. GH #35's needles must appear nowhere at all,
+  // which is what makes the rule worth paying for there and not here.
   const own = readFileSync(join(import.meta.dirname, "debrand.test.ts"), "utf8");
-  for (const needle of ALL_NEEDLES) {
+  for (const needle of FORBIDDEN) {
     assert.ok(
       !own.toLowerCase().includes(needle.toLowerCase()),
       `a needle is written literally in this file — hold it as fragments instead`,
@@ -183,10 +188,10 @@ test("the forbidden list is the frozen GH #35 list, and no needle is literal", (
 });
 
 test("the contributor list is the frozen GH #42 list", () => {
-  // Pinned exactly as FORBIDDEN is, by the same recipe — entries lowercased
-  // and newline-joined — and the hash was computed from GH #42's own list
-  // text rather than from this file's joins, so it checks the fragments
-  // assemble to the issue's four strings and not merely to themselves.
+  // Pinned INDEPENDENTLY of FORBIDDEN, by the same recipe — entries
+  // lowercased and newline-joined — so that neither list can be edited to
+  // satisfy the other, and GH #35's hash never has to be recomputed to add
+  // a GH #42 needle.
   assert.equal(CONTRIBUTOR_NEEDLES.length, 4);
   assert.equal(
     createHash("sha256").update(CONTRIBUTOR_NEEDLES.join("\n").toLowerCase()).digest("hex"),
@@ -194,18 +199,17 @@ test("the contributor list is the frozen GH #42 list", () => {
   );
 
   // GH #35's list is frozen BY GH #35, so adding GH #42's needles must not
-  // have disturbed it. Both pins above would catch an edit to either list,
-  // but only this catches the specific mistake of merging the two.
-  assert.equal(ALL_NEEDLES.length, FORBIDDEN.length + CONTRIBUTOR_NEEDLES.length);
+  // have disturbed it. Both pins would catch an edit to either list, but
+  // only this catches the specific mistake of merging the two.
   for (const needle of CONTRIBUTOR_NEEDLES) {
     assert.ok(!FORBIDDEN.includes(needle), "a GH #42 needle was folded into GH #35's frozen list");
   }
 });
 
-/** Every needle found in `haystack`, case-insensitively. */
+/** Every GH #35 needle found in `haystack`, case-insensitively. */
 function leaks(haystack: string): string[] {
-  const lower = exceptPermittedLabel(haystack).toLowerCase();
-  return ALL_NEEDLES.filter((needle) => lower.includes(needle.toLowerCase()));
+  const lower = haystack.toLowerCase();
+  return FORBIDDEN.filter((needle) => lower.includes(needle.toLowerCase()));
 }
 
 function assertNoLeak(what: string, haystack: string): void {
@@ -213,44 +217,66 @@ function assertNoLeak(what: string, haystack: string): void {
   assert.deepEqual(found, [], `${what}: leaked ${found.join(", ")}`);
 }
 
-test("the permitted-label carve-out drops the gallery title and NOTHING else", () => {
-  // Proving the instrument before trusting it, the same way `stripComments`
-  // is proved further down. This one is load-bearing in the more dangerous
-  // direction: it REMOVES text before every scan in this file, so a version
-  // that removed too much would weaken all of them at once and silently.
-
-  // 1. The carve-out it exists for: the gallery label is not a leak.
-  assert.deepEqual(leaks(`Start from the ${PERMITTED_LABEL} template.`), []);
-
-  // 2. THE REGRESSION IT COULD CAUSE, and the reason this test exists. The
-  //    trading name on its own — the same words without "MSA" — is still a
-  //    leak. If this assertion ever passes with an empty result, the
-  //    carve-out has swallowed the needle it was only meant to step around.
-  assert.deepEqual(
-    leaks(`engineered by a ${CONTRIBUTOR_TRADING_NAME} technician`),
-    [CONTRIBUTOR_TRADING_NAME],
+/**
+ * Every needle from EITHER list found in `haystack`.
+ *
+ * For the published document and everything rendered from it, where both
+ * questions apply at once: it must carry neither this project's authors'
+ * brand nor the contributing firm's. No exemption, no excision.
+ */
+function publishedLeaks(haystack: string): string[] {
+  const lower = haystack.toLowerCase();
+  return [...FORBIDDEN, ...CONTRIBUTOR_NEEDLES].filter((needle) =>
+    lower.includes(needle.toLowerCase()),
   );
+}
 
-  // 3. The other three needles have no carve-out at all — including when
-  //    they sit right next to the permitted label, which is the arrangement
-  //    an over-eager excision would eat.
-  for (const needle of CONTRIBUTOR_NEEDLES.filter((n) => n !== CONTRIBUTOR_TRADING_NAME)) {
-    assert.deepEqual(
-      leaks(`${PERMITTED_LABEL} — ${needle}`),
-      [needle],
-      "a needle adjacent to the permitted label was not reported",
+function assertNoPublishedLeak(what: string, haystack: string): void {
+  const found = publishedLeaks(haystack);
+  assert.deepEqual(found, [], `${what}: leaked ${found.join(", ")}`);
+}
+
+test("the published-surface scan reports BOTH lists, with nothing exempted", () => {
+  // Proving the instrument before trusting it — the same posture
+  // `stripComments` has further down. The specific thing being proved is
+  // that there is no carve-out: an earlier revision of this file excised the
+  // gallery label before every scan, and the whole point of the current
+  // shape is that nothing is excised, so the label IS a leak if it ever
+  // turns up on a published surface.
+  // `includes` rather than a deepEqual to a single-element list: two of
+  // GH #35's entries nest (the support address contains the bare domain), so
+  // planting one legitimately reports both. What is being proved is that
+  // every needle is reachable, not how many its neighbours drag in.
+  for (const needle of [...FORBIDDEN, ...CONTRIBUTOR_NEEDLES]) {
+    assert.ok(
+      publishedLeaks(`a published title: ${needle}`).includes(needle),
+      `the needle "${needle}" was not reported on a published surface`,
     );
   }
 
-  // 4. Excision leaves a separator rather than splicing its neighbours
-  //    together, so it can neither manufacture nor destroy a needle at the
-  //    seam. Pinned because "" would look equally reasonable here.
-  assert.equal(exceptPermittedLabel(`A${PERMITTED_LABEL}B`), "A B");
+  // The gallery label itself, which is the string the rejected design let
+  // through. It contains the trading name, so on a published surface it is
+  // a leak — this is the assertion that would have to be deleted to bring
+  // the carve-out back.
+  assert.deepEqual(publishedLeaks(galleryLabelOf(CONTRIBUTED_REGISTRY_ID)), [
+    CONTRIBUTOR_TRADING_NAME,
+  ]);
 
-  // 5. And it is one exact string, not a pattern: a differently-cased
-  //    near-miss gets no exemption and is still scanned.
-  assert.deepEqual(leaks(PERMITTED_LABEL.toLowerCase()), [CONTRIBUTOR_TRADING_NAME]);
+  // Case-insensitive, like `leaks`, so a lowercased slug-shaped leak counts.
+  assert.deepEqual(publishedLeaks(CONTRIBUTOR_TRADING_NAME.toLowerCase()), [
+    CONTRIBUTOR_TRADING_NAME,
+  ]);
+
+  // And it is not vacuous in the other direction: ordinary text is clean.
+  assert.deepEqual(publishedLeaks("Master Service Agreement"), []);
 });
+
+/** The declared gallery label of a starter, by registry id. */
+function galleryLabelOf(registryId: string): string {
+  const starter = STARTER_TEMPLATES.find((t) => t.slug === registryId);
+  assert.ok(starter, `${registryId}: no such starter`);
+  return starter.galleryLabel;
+}
 
 // ── The deployer's identity (GH #35's positive fixture) ─────────────────────
 
@@ -528,11 +554,16 @@ test("every starter renders under a non-SC identity with the DEPLOYER's brand an
 
 // ── (4b) The contributed starter (SHA-5853 / GH #42) ────────────────────────
 //
-// Scanned on its own rather than only through the STARTER_TEMPLATES loops,
-// because the gallery entry that puts it in that array is GH #42 part D and
-// lands after this module does. Without this, the contributed body would sit
-// in the tree unscanned until the entry arrived — which is precisely the
-// window in which a transcription slip would go unnoticed.
+// THE SPLIT IDENTITY IS THE WHOLE SUBJECT HERE. A contributed starter is the
+// one case where the registry entry may name a firm the install has nothing
+// to do with, and src/lib/legal/templates.ts separates that from the
+// document the import creates. These arms are what hold the separation:
+//
+//   • every PUBLISHED surface of the starter — documentSlug, title, body,
+//     defaults, rendered page, embed HTML, PDF text — is scanned against
+//     BOTH needle lists, flat, with nothing exempted;
+//   • the gallery label IS on the picker, which an absence-only fence would
+//     be happy to see disappear.
 
 /**
  * The MSP tokens the contributed body uses, in `TOKEN_VALUES` order.
@@ -544,24 +575,91 @@ test("every starter renders under a non-SC identity with the DEPLOYER's brand an
  */
 const CONTRIBUTED_MSP_TOKENS = ["msp_name", "msp_legal_name", "msp_legal_url", "venue"] as const;
 
-test("the contributed MSA starter carries none of the contributor's branding", () => {
-  assertNoLeak("contributed body", COASTAL_NETWORKS_MSA_BODY);
-  for (const [key, value] of Object.entries(COASTAL_NETWORKS_MSA_DEFAULTS)) {
-    assertNoLeak(`contributed default ${key}`, value);
+/** The contributed starter's registry entry — the subject of the arms below. */
+function contributedStarter() {
+  const starter = STARTER_TEMPLATES.find((t) => t.slug === CONTRIBUTED_REGISTRY_ID);
+  assert.ok(starter, "the contributed starter is not registered");
+  return starter;
+}
+
+test("the contributed starter's PUBLISHED identity carries no contributor branding", () => {
+  const starter = contributedStarter();
+
+  // THE TWO FIELDS THE REJECTED DESIGN WOULD HAVE EXEMPTED. Both are
+  // hard-set into the published document by importTemplateAction with no
+  // operator edit on the path: `title` becomes the <h1>, the PDF cover line
+  // and the embed heading; `documentSlug` becomes the public URL. A
+  // contributor's name in either is uncorrectable once an MSP publishes,
+  // which is why they are scanned with no carve-out rather than excused as
+  // "just a label".
+  assertNoPublishedLeak("contributed document title", starter.title);
+  assertNoPublishedLeak("contributed document slug", starter.documentSlug);
+
+  assertNoPublishedLeak("contributed body", starter.bodyMarkdown);
+  for (const [key, value] of Object.entries(starter.variables)) {
+    assertNoPublishedLeak(`contributed default ${key}`, value);
   }
+
+  // The module exports are the same strings the entry carries — so the scan
+  // above is of the shipped text and not of a copy that could drift.
+  assert.equal(starter.bodyMarkdown, COASTAL_NETWORKS_MSA_BODY);
+  assert.equal(starter.variables, COASTAL_NETWORKS_MSA_DEFAULTS);
+});
+
+test("the gallery label IS on the picker, and is NOT reachable from a published surface", () => {
+  // THE PRESENCE HALF, which is the arm an absence-only fence cannot have.
+  // The label is the thing that tells an operator which of two MSAs they are
+  // importing; if the gallery stopped rendering it the negative arms above
+  // would all still pass, and this repo would have quietly lost the one
+  // affordance GH #42 asked for.
+  const starter = contributedStarter();
+  assert.equal(starter.galleryLabel, `${CONTRIBUTOR_TRADING_NAME} MSA`);
+  assert.ok(
+    starter.galleryLabel.includes(CONTRIBUTOR_TRADING_NAME),
+    "the picker no longer names the contributing firm",
+  );
+  // The picker renders `galleryLabel` and `description` for every importable
+  // entry (src/app/documents/page.tsx), so a non-empty description is part
+  // of what "is on the picker" means.
+  assert.ok(starter.description.length > 0, "the contributed starter has no description");
+
+  // AND THE ABSENCE HALF, stated as the complement of the same string: the
+  // label is not the title, not the slug, and not inside either. An
+  // implementation that "de-branded" by shortening the title to the trading
+  // name alone would pass an equality check and fail this.
+  assert.notEqual(starter.title, starter.galleryLabel);
+  for (const field of [starter.title, starter.documentSlug] as const) {
+    assert.ok(
+      !field.toLowerCase().includes(CONTRIBUTOR_TRADING_NAME.toLowerCase()),
+      `the contributor's trading name reached a published field: "${field}"`,
+    );
+    // The slug form too — a URL cannot carry a space, so a slugified leak
+    // would slip past the needle list's spaced spelling.
+    assert.ok(
+      !field.toLowerCase().includes(CONTRIBUTOR_TRADING_NAME.toLowerCase().replace(/\s+/g, "-")),
+      `the contributor's trading name reached a published field, slugified: "${field}"`,
+    );
+  }
+
+  // The registry id, by contrast, is Sean's and KEEPS the contributor's
+  // name — it is operator-facing, and the pinned value here is what stops a
+  // well-meaning rename from breaking GH #42 item A.
+  assert.equal(starter.slug, CONTRIBUTED_REGISTRY_ID);
+  assert.ok(starter.slug.includes("coastal-networks"));
 });
 
 test("the contributed MSA starter renders the DEPLOYER's brand, in text and in PDF", async () => {
-  const rendered = renderStarter(COASTAL_NETWORKS_MSA_BODY, { ...COASTAL_NETWORKS_MSA_DEFAULTS });
+  const starter = contributedStarter();
+  const rendered = renderStarter(starter.bodyMarkdown, { ...starter.variables });
 
-  assertNoLeak("contributed rendered", rendered);
+  assertNoPublishedLeak("contributed rendered", rendered);
   assert.ok(!hasRawTokens(rendered), "a raw {{token}} survived rendering");
   assert.ok(!rendered.includes("[unset:"), "a labelled blank under a full identity");
 
   // THE POSITIVE HALF (GH #42): the deploying firm's own legal name, trading
   // name, legal URL and venue land where the contributor's used to be.
   assert.deepEqual(
-    mspTokensUsed(COASTAL_NETWORKS_MSA_BODY),
+    mspTokensUsed(starter.bodyMarkdown),
     [...CONTRIBUTED_MSP_TOKENS],
     "the contributed body no longer uses exactly GH #42's four MSP tokens",
   );
@@ -572,29 +670,47 @@ test("the contributed MSA starter renders the DEPLOYER's brand, in text and in P
     );
   }
 
-  assertNoLeak("contributed html", markdownToEmbedHtml(rendered));
+  assertNoPublishedLeak("contributed html", markdownToEmbedHtml(rendered));
 
-  // And through the PDF, which is also where the permitted gallery label
-  // genuinely reaches an artefact — `renderPdf` prints the title into every
-  // page header — so this is the carve-out doing its job on real output
-  // rather than only on the synthetic strings above.
+  // THE PDF, rendered the way the real routes render it: with the DOCUMENT's
+  // title and slug, which is the point. `renderPdf` prints the title into
+  // every page header and the source URL into every footer, so if the
+  // document identity were the branded one this scan is where a published
+  // artefact would show it.
   const bytes = await renderPdf(markdownToPdfBlocks(rendered), {
-    title: PERMITTED_LABEL,
+    title: starter.title,
     version: 1,
     effectiveDate: "2026-12-03",
     draft: false,
     mspName: NORTHWIND_ROW.name,
-    sourceUrl: `${NORTHWIND_ROW.website}/legal/${CONTRIBUTED_SLUG}/1`,
+    sourceUrl: `${NORTHWIND_ROW.website}/legal/${starter.documentSlug}/1`,
     generatedAt: GENERATED_AT,
   });
   const flat = pdfText(bytes).replace(/\s+/g, " ");
   assert.ok(flat.length > 0, "no text came back out of the contributed PDF");
-  assertNoLeak("contributed pdf text", flat);
+  assertNoPublishedLeak("contributed pdf text", flat);
   for (const token of CONTRIBUTED_MSP_TOKENS) {
     const value = TOKEN_VALUES[token].replace(/\s+/g, " ");
     assert.ok(flat.includes(value), `pdf: {{${token}}} did not reach the file as "${value}"`);
   }
   assert.ok(!flat.includes("[unset:"), "pdf: labelled blank under a full identity");
+});
+
+test("EVERY starter's published identity is de-branded, not only the contributed one", () => {
+  // Per-starter rather than named, so a fourth contributed template is
+  // covered by its array entry alone (Sean's item E property). The body and
+  // defaults are already scanned by the GH #35 loops above; what this adds
+  // is the document IDENTITY — title and slug — against BOTH lists.
+  for (const t of STARTER_TEMPLATES) {
+    assertNoPublishedLeak(`${t.slug} title`, t.title);
+    assertNoPublishedLeak(`${t.slug} documentSlug`, t.documentSlug);
+    assertNoPublishedLeak(`${t.slug} body`, t.bodyMarkdown);
+    for (const [key, value] of Object.entries(t.variables)) {
+      assertNoPublishedLeak(`${t.slug} default ${key}`, value);
+    }
+  }
+  // Not vacuous: the loop ran over the registry this repo actually ships.
+  assert.ok(STARTER_TEMPLATES.length >= 4, "the starter set shrank below GH #42's four");
 });
 
 test("the shipped public intro brands itself from the install, not from its author", () => {

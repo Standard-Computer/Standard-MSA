@@ -127,8 +127,9 @@ A fresh install has **zero documents** — `/legal` is empty and there is
 nothing to send until you author one. From the home page, open
 **Documents**:
 
-1. **Import a starter template** (Managed Services Agreement, HIPAA Business
-   Associate Agreement, Website Terms of Use) or create a blank document and
+1. **Import a starter template** (Managed Services Agreement, Coastal
+   Networks MSA, HIPAA Business Associate Agreement, Website Terms of Use)
+   or create a blank document and
    paste your own text. Templates arrive as *your* draft — the body is
    Markdown with `{{variable}}` placeholders that fill from your MSP identity
    and, on each send, the recipient's details. The starters are already
@@ -151,6 +152,31 @@ send them to a named client. The Website Terms are for the case where there
 is **no known client** — a public page where continuing to use the site is
 the acceptance. They carry no signature block for that reason, and they say
 in section 5 that they do not govern the services your MSA governs.
+
+**There are two MSAs on the shelf, and you publish one of them.** The
+*Managed Services Agreement* is the labelled default. The *Coastal Networks
+MSA* — named in the picker after the firm that contributed it — is a longer,
+more prescriptive alternative written for an MSP serving dental practices and
+other HIPAA covered entities. Both are tokenised the same way, so either
+arrives naming **your** company: the contributor's name stays on the gallery
+label and never reaches the document you publish, which is titled *Master
+Service Agreement* at `/legal/master-service-agreement`.
+
+Importing both is fine — they are two drafts, and a draft is public nowhere.
+**Publishing** the second one is where the install asks you to choose, because
+only one MSA can be in force at a time: two current master agreements is two
+answers to "what did my client agree to". The screen names the agreement
+currently in force and asks you to confirm; confirming retires that one in
+the same step.
+
+Retiring is **not** deleting. A superseded agreement keeps every published
+version, keeps the version IDs a client may have cited, and stays readable
+and downloadable at its own URL marked *superseded* — so a client who
+accepted it can still retrieve exactly what they signed. It simply stops
+being listed at `/legal` as what is in force. The same rule applies over the
+API (`retirePrevious`, see [docs/API.md](API.md)), so there is no door that
+skips the question. BAAs and Website Terms are unaffected: publishing one
+retires nothing, and two BAAs for two clients can be in force at once.
 
 **The MSA starter has commercial terms in it, and they are somebody else's.**
 It is a full managed-services agreement contributed to this project — four

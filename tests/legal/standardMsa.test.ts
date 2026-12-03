@@ -70,10 +70,29 @@ test("the default MSA starter IS this body, and the generic example is gone", ()
   assert.equal(msa.variables, STANDARD_MSA_DEFAULTS);
   assert.equal(msa.kind, "msa");
 
-  // Exactly one. GH #35 forbids leaving the example beside it, which would
-  // make "the default MSA" ambiguous in the import picker.
+  // WHAT GH #35 ACTUALLY FORBADE was an ambiguous DEFAULT: keeping the brief
+  // SHA-3086 example beside the real agreement would have made "the default
+  // MSA" mean either of two things in the import picker. It did not forbid a
+  // second MSA existing, and GH #42 / Sean's mail 6066 supersedes the
+  // "exactly one msa starter" reading of it — a second, clearly-labelled and
+  // described MSA is a choice an operator makes, not an ambiguity.
+  //
+  // What stays singular moved rather than disappeared: it is now the number
+  // of MSAs an install has PUBLISHED, enforced in
+  // src/lib/legal/authoring.ts's publishWithExclusivity on both publish
+  // doors, and the loop below is still what keeps the example itself gone.
+  //
+  // So this stays a DECLARED set rather than becoming a count: a third
+  // msa-kind starter that nobody wrote down here still reds.
   assert.deepEqual(
     STARTER_TEMPLATES.filter((t) => t.kind === "msa").map((t) => t.slug),
+    ["msa", "coastal-networks-msa"],
+  );
+  // And `msa` is the one labelled default — the half of GH #35 that #42
+  // explicitly keeps ("StandardMSA stays the labelled default"). Pinned as a
+  // set too, so a second entry claiming the badge reds rather than racing.
+  assert.deepEqual(
+    STARTER_TEMPLATES.filter((t) => t.isDefault).map((t) => t.slug),
     ["msa"],
   );
 

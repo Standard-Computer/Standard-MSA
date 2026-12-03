@@ -92,6 +92,16 @@ export const PublishSchema = z
       .enum(["all", "accepted"])
       .describe('Audience for the update notices (default "all" stale recipients).')
       .optional(),
+    retirePrevious: z
+      .boolean()
+      .describe(
+        "Required to publish a second agreement of a kind that only one of may be in force at " +
+          "a time (today: msa). Without it, publishing while another MSA is in force returns 409 " +
+          "`conflict` naming that document and writes nothing; with it, that document is retired " +
+          "in the same transaction. It stays readable at its own URL, labelled superseded. " +
+          "Ignored for kinds with no such rule, and for republishing an already-published version.",
+      )
+      .optional(),
   })
   .describe("Publish a draft document version.");
 

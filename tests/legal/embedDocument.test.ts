@@ -63,7 +63,7 @@ function makeDoc(id: number, slug: string, title: string, versions: Array<{ v: n
   }));
   const sorted = [...vs].sort((a, b) => b.version - a.version);
   return {
-    doc: { id, slug, title, kind: "msa", createdAt: now, updatedAt: now },
+    doc: { id, slug, title, kind: "msa", retiredAt: null, createdAt: now, updatedAt: now },
     current: sorted[0],
     history: sorted.slice(1),
   };
