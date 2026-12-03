@@ -282,21 +282,43 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //     {{client_address}}: now caught HERE as well as by the digest. Before
   //     the hard break went in, this check passed it.
   //
-  // REMAINING GAP, narrower than it was: a phrase wrapped in emphasis pushes
-  // the real joiner out of the list, so the bolded form of that same
+  // One more thing the round-2 note got wrong, and this is the correction:
+  // a hard break is two OR MORE trailing spaces, and the renderers cannot
+  // tell the spellings apart. `AAA  \nBBB`, `AAA   \nBBB` and
+  // `AAA     \nBBB` all publish the byte-identical `AAA<br>BBB` from
+  // markdownToEmbedHtml and the same space-joined paragraph from
+  // markdownToPdfBlocks. A list holding only the exact two-space form
+  // therefore misses the same defect typed with three spaces — and trailing
+  // whitespace is invisible in an editor, so that is the EASIER shape to
+  // introduce by accident, not the harder one. So the trailing whitespace is
+  // normalised to the canonical break before matching, and the list keeps one
+  // spelling of it. The same normalisation picks up the single-space and
+  // trailing-NBSP forms, which are not hard breaks at all but still put the
+  // two phrases on one rendered line.
+  //
+  // REMAINING GAP, and it is now only this: a phrase wrapped in emphasis
+  // pushes the real joiner out of the list, so the bolded form of that same
   // adjacency is still invisible here. Reaching it means matching rendered
   // text content rather than raw markdown, which is a design decision rather
   // than a one-line fix; the body digest and the send arm below cover it
-  // meanwhile. (N2 of PR #38's review, as narrowed in round 2 — the earlier
-  // note here claimed adding the hard break "would fail the suite on correct
-  // content", which is false: measured, it passes 10/10.)
+  // meanwhile. (N2 of PR #38's review, narrowed in round 2 and corrected in
+  // round 3. The note here before round 2 claimed adding the hard break at
+  // all "would fail the suite on correct content", which is false: measured,
+  // the shipped body passes.)
+  //
+  // NOT a gap, deliberately: two generic phrases separated by a BLANK line
+  // are two paragraphs. That is ordinary structure and reads correctly on the
+  // page, so widening the normalisation to "\n\n" would red on correct
+  // content — the mistake the pre-round-2 note wrongly claimed this check had
+  // already made.
   const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
+  const SUBJECT = PUBLIC.replace(/[ \t\u00a0]+\n/g, "  \n");
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
     for (const b of phrases) {
       for (const joiner of JOINERS) {
         assert.ok(
-          !PUBLIC.includes(`${a}${joiner}${b}`),
+          !SUBJECT.includes(`${a}${joiner}${b}`),
           `two generic phrases are adjacent: "${a}${joiner}${b}"`,
         );
       }
