@@ -19,6 +19,15 @@
 // per-template `variables` below become the draft's editable defaults. No
 // price, rate or amount is hard-coded in code — the few numeric terms are
 // template DEFAULTS the operator edits, stored on their draft.
+//
+// SHA-5802 / GH #35 REPLACED THE MSA. The default MSA starter is no longer
+// the brief ten-section SHA-3086 example written for this repo; it is the
+// full Managed Services Agreement the author contributed for the purpose,
+// in ./standardMsa.ts, de-branded to this file's own token vocabulary. The
+// example is gone rather than kept beside it: two MSA starters would make
+// "the default MSA" ambiguous at import, which GH #35 rules out by name.
+
+import { STANDARD_MSA_BODY, STANDARD_MSA_DEFAULTS } from "./standardMsa";
 
 export type StarterTemplate = {
   /** Suggested slug; the operator can change it at import. */
@@ -33,76 +42,6 @@ export type StarterTemplate = {
 export const TEMPLATE_DISCLAIMER =
   "Starter templates are examples to edit, not legal advice. Have your own counsel " +
   "review any document before you publish or send it.";
-
-const MSA_BODY = `## Master Service Agreement
-
-This Master Service Agreement (the "Agreement") is made between **{{msp_legal_name}}** of {{msp_address}} (the "Provider") and **{{client_legal_name}}** of {{client_address}} (the "Client"), effective as of {{effective_date}}.
-
-### 1. Services
-
-1.1 The Provider will deliver the managed IT services described in one or more quotes, proposals or order forms agreed in writing between the parties (each an "Order"). Each Order is governed by this Agreement.
-
-1.2 The Provider may update tooling, processes and personnel used to deliver the services, provided the services themselves continue to meet the applicable Order.
-
-### 2. Term and Termination
-
-2.1 This Agreement starts on the effective date above and continues until terminated under this section. Each Order states its own initial term and renewal.
-
-2.2 Either party may terminate this Agreement or any Order with {{notice_period_days}} days' written notice, or immediately if the other party materially breaches this Agreement and fails to cure within {{cure_period_days}} days of written notice of the breach.
-
-2.3 On termination, the Provider will reasonably cooperate in an orderly handover. Work performed through the effective date of termination remains chargeable.
-
-### 3. Fees and Payment
-
-3.1 Fees are as stated in the applicable Order. Unless an Order says otherwise, recurring fees are invoiced in advance and time-and-materials work is invoiced in arrears.
-
-3.2 Invoices are due within {{payment_terms_days}} days of the invoice date. The Provider may suspend services on accounts that remain unpaid after written notice.
-
-3.3 Fees exclude applicable taxes, which the Client pays except for taxes on the Provider's income.
-
-### 4. Client Responsibilities
-
-4.1 The Client will provide timely access to systems, premises and personnel reasonably needed to deliver the services, and will keep its own software licensing current.
-
-4.2 The Client is responsible for the accuracy of information it supplies and for decisions it makes based on the Provider's recommendations.
-
-### 5. Confidentiality
-
-5.1 Each party will protect the other's non-public information with at least the care it uses for its own, and use it only to perform under this Agreement.
-
-5.2 This obligation survives termination and does not apply to information that is public through no fault of the receiving party, independently developed, or required to be disclosed by law.
-
-### 6. Data Protection and Security
-
-6.1 The Provider will maintain commercially reasonable administrative, technical and physical safeguards for Client data in its care.
-
-6.2 Where the parties have executed a Business Associate Agreement or other data-protection addendum, that addendum controls for the data it covers.
-
-### 7. Warranties and Disclaimer
-
-7.1 The Provider warrants that services will be performed in a professional and workmanlike manner. The Client's remedy for breach of this warranty is re-performance of the affected services.
-
-7.2 EXCEPT AS STATED IN THIS AGREEMENT, THE SERVICES ARE PROVIDED WITHOUT ANY OTHER WARRANTY, EXPRESS OR IMPLIED, INCLUDING FITNESS FOR A PARTICULAR PURPOSE.
-
-### 8. Limitation of Liability
-
-8.1 Neither party is liable for indirect, incidental or consequential damages, or for lost profits, revenue or data.
-
-8.2 Each party's total liability under this Agreement is capped at the fees paid by the Client for the services giving rise to the claim in the {{liability_cap_months}} months before the event. This cap does not apply to breaches of Section 5, to amounts owed under Section 3, or to liability that cannot be limited by law.
-
-### 9. General
-
-9.1 This Agreement is governed by the laws of {{venue}}, and the parties submit to the courts of {{venue}}.
-
-9.2 Neither party may assign this Agreement without the other's written consent, except to a successor in a merger or sale of substantially all assets.
-
-9.3 This Agreement, together with its Orders and addenda, is the entire agreement between the parties on its subject and supersedes prior discussions.
-
-### 10. Acceptance
-
-Accepted for the Client by {{signer_name}} on {{accepted_date}}.
-
-Questions about this Agreement go to {{msp_name}} at {{msp_email}}.`;
 
 const BAA_BODY = `## HIPAA Business Associate Agreement
 
@@ -269,14 +208,13 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
     slug: "msa",
     kind: "msa",
+    // The listing/short name stays as it is — GH #35 allows it, and this is
+    // the string the /documents picker and DOCUMENT_KIND_LABELS already use.
+    // The body's own heading is "Managed Services Agreement", which is what
+    // the author's document calls itself.
     title: "Master Service Agreement",
-    variables: {
-      payment_terms_days: "30",
-      notice_period_days: "60",
-      cure_period_days: "30",
-      liability_cap_months: "12",
-    },
-    bodyMarkdown: MSA_BODY,
+    variables: STANDARD_MSA_DEFAULTS,
+    bodyMarkdown: STANDARD_MSA_BODY,
   },
   {
     slug: "hipaa-baa",

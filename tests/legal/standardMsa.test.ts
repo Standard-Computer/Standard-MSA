@@ -1,0 +1,341 @@
+// SHA-5802 / GH #35: the bundled default MSA is the contributed Managed
+// Services Agreement, transcribed — and still says what it said.
+//
+// tests/legal/debrand.test.ts already holds every starter to the no-leak /
+// deployer's-brand bar, and this file does not repeat it. What it pins is
+// the TRANSCRIPTION, which is the part a human cannot eyeball at 63k
+// characters and the part a later edit can silently break:
+//
+//   • the conversion is complete — no single-brace `{token}` from the source
+//     document survived, and every `{{token}}` the body uses has a source;
+//   • GH #35's five pre-publish merge-field fixes are in the shipped text;
+//   • the headings sit one level deeper than the source, so the body's top
+//     level is h2 like the other starters and the page's h1 stays the title;
+//   • the numeric commercial terms are editable DEFAULTS whose values still
+//     render the figures the source document carried;
+//   • the client/signer tokens read as prose on the public page and as real
+//     values on a send — including the STA-9105 rule that no two generic
+//     phrases may end up side by side;
+//   • the whole thing still becomes a PDF.
+//
+// The body is pinned by length and digest as well. That is deliberate
+// friction: this text is a legal document contributed for bundling, not
+// prose this repo edits in passing, so any change to it must be a change
+// someone meant to make.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+
+import { markdownToEmbedHtml } from "../../src/lib/legal/embedMarkdown";
+import { markdownToPdfBlocks } from "../../src/lib/legal/pdfBlocks";
+import { renderPdf } from "../../src/lib/legal/pdfRender";
+import { mspValuesFrom } from "../../src/lib/legal/embedAssemble";
+import { STANDARD_MSA_BODY, STANDARD_MSA_DEFAULTS } from "../../src/lib/legal/standardMsa";
+import { STARTER_TEMPLATES, starterTemplate } from "../../src/lib/legal/templates";
+import { GENERIC_PUBLIC, hasRawTokens, renderLegalBody } from "../../src/lib/legal/variables";
+import { recipientMergeVars } from "../../src/lib/sends/merge";
+import { normalizeRecipientInput } from "../../src/lib/sends/fields";
+import { pdfText } from "./_pdfReadback";
+
+/** The same unrelated third-party install the de-brand fence renders under. */
+const DEPLOYER = mspValuesFrom({
+  name: "Northwind Managed IT",
+  legalName: "Northwind Managed IT LLC",
+  address: "9 Example Way, Testville, OR 97000",
+  ownerName: "Dale Example",
+  email: "alerts@northwind.test",
+  phone: "+1 555 0100",
+  website: "https://northwind.test",
+  supportEmail: "support@northwind.test",
+  supportHours: "Monday-Friday 9am-6pm Pacific, excluding public holidays",
+  legalUrl: "https://northwind.test/legal",
+  venue: "Washington County, Oregon",
+});
+
+const PUBLIC = renderLegalBody(STANDARD_MSA_BODY, "public", DEPLOYER, STANDARD_MSA_DEFAULTS);
+
+const TOKEN_RE = /\{\{\s*([a-z0-9_]+)\s*\}\}/gi;
+
+function tokensUsed(body: string): string[] {
+  return [...body.matchAll(TOKEN_RE)].map((m) => m[1].toLowerCase());
+}
+
+// ── The swap itself ─────────────────────────────────────────────────────────
+
+test("the default MSA starter IS this body, and the generic example is gone", () => {
+  const msa = starterTemplate("msa");
+  assert.ok(msa, "there is no msa starter");
+  assert.equal(msa.bodyMarkdown, STANDARD_MSA_BODY);
+  assert.equal(msa.variables, STANDARD_MSA_DEFAULTS);
+  assert.equal(msa.kind, "msa");
+
+  // Exactly one. GH #35 forbids leaving the example beside it, which would
+  // make "the default MSA" ambiguous in the import picker.
+  assert.deepEqual(
+    STARTER_TEMPLATES.filter((t) => t.kind === "msa").map((t) => t.slug),
+    ["msa"],
+  );
+
+  // The SHA-3086 example's own sentence and its own defaults, which no other
+  // starter uses — if any of these came back, two MSAs are in the tree.
+  for (const gone of [
+    'This Master Service Agreement (the "Agreement") is made between',
+    "{{payment_terms_days}}",
+    "{{notice_period_days}}",
+    "{{liability_cap_months}}",
+  ]) {
+    for (const t of STARTER_TEMPLATES) {
+      assert.ok(!t.bodyMarkdown.includes(gone), `${t.slug} still carries "${gone}"`);
+    }
+  }
+
+  assert.ok(STANDARD_MSA_BODY.startsWith("## Managed Services Agreement\n"));
+});
+
+test("the body is the transcription that was reviewed, to the byte", () => {
+  // Change the text deliberately and update these two; a drive-by edit fails
+  // here rather than reaching a published agreement unnoticed.
+  assert.equal(STANDARD_MSA_BODY.length, 63521);
+  assert.equal(
+    createHash("sha256").update(STANDARD_MSA_BODY).digest("hex"),
+    "81415885b699db8e76ace0c33fc44b0fbf23f4010baf2c4c053fe33e4ec5098b",
+  );
+});
+
+// ── The conversion is complete ──────────────────────────────────────────────
+
+test("no source-syntax token survived the conversion", () => {
+  // The failure mode of this lane: the source document is single-brace, this
+  // renderer is double-brace, and a missed one is INVISIBLE — it is not a
+  // token to `renderLegalBody`, so it renders as literal "{brand_phone}" in
+  // a signed agreement instead of as a labelled blank.
+  const single = [...STANDARD_MSA_BODY.matchAll(/(?<!\{)\{[a-z0-9_]+\}(?!\})/gi)].map((m) => m[0]);
+  assert.deepEqual(single, [], `single-brace tokens survived: ${single.join(", ")}`);
+  // And no source-vocabulary name is left under any syntax.
+  assert.ok(!/brand_/.test(STANDARD_MSA_BODY), "a {brand_*} token name survived");
+  assert.ok(!/client_signer_/.test(STANDARD_MSA_BODY), "a {client_signer_*} token name survived");
+});
+
+test("every token the body uses has a source, so nothing renders as a blank", () => {
+  // Derived from the real modules rather than from a list kept here: a token
+  // that loses its source elsewhere fails HERE, which is the point.
+  const mspTokens = Object.keys(DEPLOYER).map((k) =>
+    k.replace(/^msp/, "msp_").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase(),
+  );
+  const known = new Set([
+    ...mspTokens,
+    "venue",
+    ...Object.keys(GENERIC_PUBLIC),
+    ...Object.keys(STANDARD_MSA_DEFAULTS),
+  ]);
+  const unknown = [...new Set(tokensUsed(STANDARD_MSA_BODY))].filter((t) => !known.has(t));
+  assert.deepEqual(unknown, [], `tokens with no source: ${unknown.join(", ")}`);
+
+  assert.ok(!hasRawTokens(PUBLIC), "a raw {{token}} survived rendering");
+  assert.ok(!PUBLIC.includes("[unset:"), "a labelled blank under a full identity and the defaults");
+});
+
+// ── GH #35's five pre-publish merge-field fixes ─────────────────────────────
+
+test("the five pre-publish merge-field fixes are in the shipped body", () => {
+  const used = tokensUsed(STANDARD_MSA_BODY);
+  const count = (t: string) => used.filter((u) => u === t).length;
+
+  // 1. Every bare /legal link became the install's own legal URL — three
+  //    clauses plus the acceptance wording, and no literal path anywhere.
+  assert.equal(count("msp_legal_url"), 4);
+  assert.ok(!STANDARD_MSA_BODY.includes("/legal"), "a literal /legal path is still in the body");
+
+  // 2. Ticket submission names the install's phone and SUPPORT address (not
+  //    its notification address — see variables.ts on msp_support_email).
+  assert.equal(count("msp_phone"), 1);
+  assert.equal(count("msp_support_email"), 1);
+  assert.ok(!used.includes("msp_email"), "the notification address is not a contact in an agreement");
+
+  // 3. Support hours are the operator's string, with no timezone baked in.
+  assert.equal(count("msp_support_hours"), 1);
+  for (const zone of ["CST", "CDT", "Central"]) {
+    assert.ok(!STANDARD_MSA_BODY.includes(zone), `a timezone (${zone}) is hard-coded in the body`);
+  }
+
+  // 4. The governing-law venue is the install's.
+  assert.equal(count("venue"), 1);
+  assert.match(PUBLIC, /courts of Washington County, Oregon/);
+
+  // 5. This version uses neither date token; it is a standing agreement
+  //    accepted by conduct, so a blank "effective as of ___" would misstate
+  //    how it takes effect.
+  assert.ok(!used.includes("effective_date"), "{{effective_date}} is not part of this version");
+  assert.ok(!used.includes("accepted_date"), "{{accepted_date}} is not part of this version");
+  assert.match(PUBLIC, /This Agreement is a standing agreement/);
+});
+
+// ── Heading depth ───────────────────────────────────────────────────────────
+
+test("headings sit one level deeper than the source document", () => {
+  const levels = [...STANDARD_MSA_BODY.matchAll(/^(#{1,6}) /gm)].map((m) => m[1].length);
+  const at = (n: number) => levels.filter((l) => l === n).length;
+  // The page prints the title as its own h1 (src/app/legal/[slug]/page.tsx)
+  // and the PDF prints it on the cover, so the body never opens an h1.
+  assert.equal(at(1), 0, "the body must not compete with the page's h1");
+  assert.equal(at(2), 5, "the title and the four section banners");
+  assert.equal(at(3), 57, "the numbered clauses");
+  assert.equal(at(4), 2, "the two signature labels");
+  assert.equal(levels.length, 64);
+
+  const html = markdownToEmbedHtml(PUBLIC);
+  assert.ok(!html.includes("<h1"), "the embed emitted an h1 inside the body");
+  assert.ok(html.includes("<h2"), "section headings");
+  // h4 folds onto h3 in both renderers, so the signature labels still show.
+  assert.ok(html.includes(">Client</h3>"), "the signature labels survived the fold");
+});
+
+// ── Numeric terms ───────────────────────────────────────────────────────────
+
+test("the numeric terms are editable defaults carrying the source's figures", () => {
+  // The values are pinned because they are the contributed document's own
+  // commercial terms: an install that edits nothing must publish what the
+  // source said, and a typo here would quietly change an agreement's money.
+  assert.deepEqual(STANDARD_MSA_DEFAULTS, {
+    nonsolicit_liquidated_damages: "$150,000.00",
+    vendor_cost_increase_multiplier: "1.3",
+    minimum_annual_increase_percent: "5",
+    maximum_annual_increase_percent: "20",
+    early_termination_percent: "90",
+    facility_temperature_range_f: "60-80",
+    facility_maximum_humidity_percent: "75",
+    emergency_hourly_rate: "$180",
+    late_interest_percent: "10",
+    late_finance_charge_monthly_percent: "1.5",
+    late_finance_charge_apr_percent: "18",
+    service_quality_reduction_percent: "20",
+  });
+
+  // Prose holds no amount or rate (the company bar; also
+  // tests/legal/authoring.test.ts across all starters) …
+  assert.ok(!/[$€£]\s?\d/.test(STANDARD_MSA_BODY), "a currency amount is in the prose");
+  assert.ok(!/\d\s?%/.test(STANDARD_MSA_BODY), "a percentage is in the prose");
+  // … and no spelled-out duplicate was left beside a token to contradict it
+  // once an operator edits the default.
+  for (const spelled of ["five percent", "twenty percent", "ninety percent"]) {
+    assert.ok(!STANDARD_MSA_BODY.includes(spelled), `"${spelled}" still shadows a token`);
+  }
+
+  // … while the DEFAULTS still put the source's figures on the page. The
+  // negative half alone would pass on a template that had deleted the terms.
+  for (const figure of [
+    "not be less than $150,000.00",
+    "equal to 1.3x the underlying cost increase",
+    "a minimum of 5% each year",
+    "and 20%.",
+    "equal to 90% of the monthly recurring charges",
+    "between 60-80 degrees Fahrenheit",
+    "not exceeding 75% non-condensing",
+    "emergency rate of $180 per hour",
+    "A 10% interest charge",
+    "finance charge of 1.5% per month (18% APR)",
+    "lacking in quality by 20%",
+  ]) {
+    assert.ok(PUBLIC.includes(figure), `the rendered agreement lost "${figure}"`);
+  }
+
+  for (const key of Object.keys(STANDARD_MSA_DEFAULTS)) {
+    assert.ok(STANDARD_MSA_BODY.includes(`{{${key}}}`), `unused default ${key}`);
+  }
+});
+
+// ── The client side: prose in public, values on a send ──────────────────────
+
+test("no two generic client phrases end up side by side (the STA-9105 rule)", () => {
+  // ShadowPSA published "of Customer address on file, Customer address on
+  // file, Customer address on file Customer address on file" by itemising a
+  // client address into four tokens that all render generically on a public
+  // page. This body names the address ONCE instead — and this is the check
+  // that an editor cannot undo that by reaching for {{client_city}} again.
+  //
+  // It caught one when it was written: the acceptance line ran the
+  // signatory's name, title and email together, which is why that line is
+  // now the labelled form the Provider block uses.
+  //
+  // The joiners are an explicit list rather than a RegExp built from a
+  // variable, which this repo's eslint-plugin-security flags (and which
+  // tests/legal/debrand.test.ts avoids the same way). They cover the
+  // punctuation a drafter actually separates two merge fields with.
+  const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n"];
+  const phrases = Object.values(GENERIC_PUBLIC);
+  for (const a of phrases) {
+    for (const b of phrases) {
+      for (const joiner of JOINERS) {
+        assert.ok(
+          !PUBLIC.includes(`${a}${joiner}${b}`),
+          `two generic phrases are adjacent: "${a}${joiner}${b}"`,
+        );
+      }
+    }
+  }
+});
+
+test("client and signer tokens are prose on /legal and real values on a send", () => {
+  for (const generic of [
+    "the Client",
+    "the Client's address of record",
+    "the applicable quote or order form",
+    "the Client's authorized signatory",
+  ]) {
+    assert.ok(PUBLIC.includes(generic), `the public page lost "${generic}"`);
+  }
+
+  // Through the real send path, not a hand-built record: this is the merge
+  // function src/app/sends/actions.ts calls.
+  const vars = recipientMergeVars(
+    normalizeRecipientInput({
+      email: "ops@acme.test",
+      fullName: "Jane Example",
+      companyName: "Acme Dental",
+      legalName: "Acme Dental PC",
+      address: "41 Example Street, Portland, OR 97201",
+      phone: "+1 555 0199",
+    }),
+  );
+  const filled = renderLegalBody(STANDARD_MSA_BODY, "filled", DEPLOYER, STANDARD_MSA_DEFAULTS, vars);
+  assert.ok(filled.includes("Acme Dental PC"), "the client's legal name did not reach the send");
+  assert.ok(filled.includes("41 Example Street, Portland, OR 97201"), "nor its address");
+  assert.ok(filled.includes("Jane Example"), "nor the signatory");
+  assert.ok(!filled.includes("the Client's address of record"), "generic address wording survived a send");
+  assert.ok(!hasRawTokens(filled), "a raw {{token}} survived a send");
+
+  // The public render of the SAME body saw none of it — the structural half
+  // of the guarantee (renderLegalBody drops recipient values unless filled).
+  const leaked = renderLegalBody(STANDARD_MSA_BODY, "public", DEPLOYER, STANDARD_MSA_DEFAULTS, vars);
+  for (const value of Object.values(vars)) {
+    assert.ok(!leaked.includes(value), `${value} reached a public surface`);
+  }
+});
+
+// ── Still a PDF ─────────────────────────────────────────────────────────────
+
+test("the whole agreement still downloads as a PDF (#22 holds for this length)", async () => {
+  const bytes = await renderPdf(markdownToPdfBlocks(PUBLIC), {
+    title: "Master Service Agreement",
+    version: 1,
+    effectiveDate: "2026-12-03",
+    draft: false,
+    mspName: "Northwind Managed IT",
+    sourceUrl: "https://northwind.test/legal/msa/1",
+    generatedAt: new Date("2026-12-03T12:00:00Z"),
+  });
+  const text = pdfText(bytes);
+
+  // A short body would also "produce a PDF", so assert the length arrived:
+  // the first clause and the final acceptance wording are tens of pages
+  // apart, and the tail is where a truncation would hide.
+  const first = text.indexOf("Parties and Relationship");
+  const last = text.indexOf("Agreement Acceptance");
+  assert.ok(first !== -1, "the opening clause is not in the PDF");
+  assert.ok(last > first, "the closing clause is not after it");
+  assert.ok(text.length > 50_000, `only ${text.length} chars of text came back out`);
+  assert.ok(text.includes("Northwind Managed IT LLC"), "the deployer's brand is not in the PDF");
+  assert.ok(!text.includes("{{"), "a raw token reached the PDF");
+  assert.ok(!text.includes("[unset:"), "a labelled blank reached the PDF");
+});

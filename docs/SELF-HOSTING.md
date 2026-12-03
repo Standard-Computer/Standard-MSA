@@ -152,6 +152,32 @@ is **no known client** — a public page where continuing to use the site is
 the acceptance. They carry no signature block for that reason, and they say
 in section 5 that they do not govern the services your MSA governs.
 
+**The MSA starter has commercial terms in it, and they are somebody else's.**
+It is a full managed-services agreement contributed to this project — four
+sections, fifty-odd clauses — rather than a sketch, which is the point: a
+usable starting draft instead of an outline. The brand side of it needs
+nothing from you beyond the install settings above. The *money* side does.
+These arrive as **draft defaults you edit**, and they are the contributor's
+figures, not a recommendation:
+
+| What | Default | Clause |
+|---|---|---|
+| Annual rate escalator, minimum / cap | 5% / 20% | A.11 |
+| Vendor cost pass-through multiplier | 1.3x | A.11 |
+| Early-termination charge | 90% of the remaining monthly recurring | A.13 |
+| Non-solicitation liquidated damages | $150,000.00 | A.8 |
+| Emergency investigation rate | $180 per hour | C.4 |
+| Late payment interest / finance charge | 10% / 1.5% per month (18% APR) | C.10 |
+| Service-quality credit | 20% of the affected monthly payment | C.14 |
+| Facility temperature / humidity limits | 60-80 °F / 75% | C.3 |
+
+Each is a `{{token}}` in the body with its value stored on your version, so
+editing it once changes every place it appears. The notice periods, term
+lengths and dispute windows are prose; edit those in the draft the same way.
+And as below, with more force than usual for a document this long: have your
+own counsel read the whole thing before you publish it. It is an example,
+not legal advice, and nobody has reviewed it for your jurisdiction.
+
 **Downloading a PDF.** Every version row on `/documents/<slug>` has a **PDF**
 link, and each published document has one on `/legal` and on its own public
 page. All of them render in the same `public` mode: your identity is filled
