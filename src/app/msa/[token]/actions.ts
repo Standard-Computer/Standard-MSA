@@ -11,13 +11,29 @@ import { redirect } from "next/navigation";
 
 import { acceptSend, declineSend } from "@/lib/sends/evidence";
 import { isSendTokenShape } from "@/lib/sends/tokens";
-import { clientIpFrom } from "@/lib/visits/visits";
+import { clientIpFrom, geoFromHeaders, type GeoHint } from "@/lib/visits/visits";
 
-async function requestIdentity(): Promise<{ ip: string | null; userAgent: string | null }> {
+/**
+ * Who the request came from, as far as the request itself can say.
+ *
+ * `geo` joined the other two for SHA-5823 (GH #39), which wants approximate
+ * location in the evidence log. Same derivation the visitor log uses —
+ * standard proxy geo headers, which are the operator's own infrastructure,
+ * and NO external lookup ever. An install behind no such proxy records
+ * nothing, which is why the evidence surfaces print a dash rather than a
+ * guess.
+ */
+async function requestIdentity(): Promise<{
+  ip: string | null;
+  userAgent: string | null;
+  geo: GeoHint;
+}> {
   const h = await headers();
+  const get = (name: string) => h.get(name);
   return {
-    ip: clientIpFrom((name) => h.get(name)),
+    ip: clientIpFrom(get),
     userAgent: h.get("user-agent"),
+    geo: geoFromHeaders(get),
   };
 }
 
@@ -30,8 +46,8 @@ export async function acceptAction(formData: FormData): Promise<void> {
   if (!isSendTokenShape(token)) redirect("/msa/invalid");
 
   const acceptorName = String(formData.get("acceptorName") ?? "");
-  const { ip, userAgent } = await requestIdentity();
-  const result = await acceptSend(token, { acceptorName, ip, userAgent });
+  const { ip, userAgent, geo } = await requestIdentity();
+  const result = await acceptSend(token, { acceptorName, ip, userAgent, geo });
 
   if (!result.ok) {
     finish(token, false, result.error);
@@ -50,8 +66,8 @@ export async function declineAction(formData: FormData): Promise<void> {
   if (!isSendTokenShape(token)) redirect("/msa/invalid");
 
   const reason = String(formData.get("reason") ?? "");
-  const { ip, userAgent } = await requestIdentity();
-  const result = await declineSend(token, { reason, ip, userAgent });
+  const { ip, userAgent, geo } = await requestIdentity();
+  const result = await declineSend(token, { reason, ip, userAgent, geo });
 
   if (!result.ok) {
     finish(token, false, result.error);

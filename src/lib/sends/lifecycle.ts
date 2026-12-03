@@ -42,6 +42,40 @@ export const SEND_STATUSES = [
 export type SendStatus = (typeof SEND_STATUSES)[number];
 
 /**
+ * How each status is WRITTEN on an operator screen (SHA-5823, GH #39).
+ *
+ * Sean read a report whose Status column said `declined` in lower case and
+ * whose Outcome column said "—", and asked for the decline to be "listed in
+ * the report as Declined". The stored value stays the lower-case schema
+ * vocabulary — it is in the database, in the API's serializers and in the
+ * evidence blobs — so this is a DISPLAY map and nothing else. One map, here
+ * next to the vocabulary it labels, rather than a capitalisation helper that
+ * each screen reaches for differently.
+ */
+export const SEND_STATUS_LABEL: Record<SendStatus, string> = {
+  created: "Created",
+  sent: "Sent",
+  delivered: "Delivered",
+  opened: "Opened",
+  bounced: "Bounced",
+  declined: "Declined",
+  accepted: "Accepted",
+};
+
+/**
+ * The label for a stored status value.
+ *
+ * An unrecognised value is capitalised rather than dropped or replaced with a
+ * placeholder: `advanceStatus` already treats an unknown stored status as
+ * behind everything and heals it on the next event, so a hand-edited row
+ * should still read as what it says while it waits.
+ */
+export function sendStatusLabel(status: string): string {
+  if (status in SEND_STATUS_LABEL) return SEND_STATUS_LABEL[status as SendStatus];
+  return status === "" ? "—" : status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+/**
  * How far along each status is. Terminal outcomes outrank delivery progress,
  * and `accepted` outranks everything: once an agreement is signed, no later
  * channel signal describes the send better than that.
@@ -118,6 +152,25 @@ export const FUNNEL_STAGES = [
 
 export type FunnelStage = (typeof FUNNEL_STAGES)[number];
 
+/**
+ * How each funnel rung is written (SHA-5823).
+ *
+ * Written out rather than derived from SEND_STATUS_LABEL: two of these rungs
+ * — `clicked` and `viewed` — are event types with no status of their own, so
+ * there is nothing to derive them from, and a partial map plus a fallback is
+ * how one of them would silently start rendering a raw value again.
+ */
+export const FUNNEL_LABEL: Record<FunnelStage, string> = {
+  sent: "Sent",
+  delivered: "Delivered",
+  opened: "Opened",
+  clicked: "Clicked",
+  viewed: "Viewed",
+  accepted: "Accepted",
+  declined: "Declined",
+  bounced: "Bounced",
+};
+
 export type Funnel = Record<FunnelStage, number> & { total: number };
 
 export function emptyFunnel(): Funnel {
@@ -190,6 +243,124 @@ export const RECIPIENT_COLUMNS = [
   { label: "Viewed", event: "viewed" },
   { label: "Signed", event: "accepted" },
 ] as const satisfies readonly { label: string; event: SendEventType }[];
+
+// ── Outcome (SHA-5823, GH #39) ──────────────────────────────────────────────
+
+/**
+ * The event types the Outcome column answers for, as terminal dispositions.
+ *
+ * `accepted` is in this list even though the Signed column already carries
+ * its time, and that is the fix rather than a duplication. Sean's report had
+ * "—" under Outcome on the row that HAD been accepted, which teaches a reader
+ * that an empty Outcome means "nothing to see" — and that reading is exactly
+ * what would hide a decline. Outcome answers one question, "how did this
+ * end", for every ending it has.
+ *
+ * It also makes accept-after-decline fall out of the same rule instead of
+ * needing a special case: both events are terminal, both are kept, and
+ * `outcomeEntries` returns both in the order they happened. The decline
+ * cannot be erased by the later acceptance, which is the property GH #39
+ * asks for, because nothing here consults `Send.status` — where `accepted`
+ * legitimately outranks `declined`.
+ */
+export const OUTCOME_EVENTS = ["declined", "accepted", "bounced"] as const satisfies
+  readonly SendEventType[];
+
+export type OutcomeEvent = (typeof OUTCOME_EVENTS)[number];
+
+export type OutcomeEntry = { event: OutcomeEvent; label: string; at: Date };
+
+/**
+ * Every terminal disposition a trail reached, oldest first.
+ *
+ * Empty for a send still in flight, which is the only case the Outcome column
+ * shows "—" for. Ties break on the OUTCOME_EVENTS order so the result is
+ * deterministic when two dispositions share a timestamp to the millisecond.
+ */
+export function outcomeEntries(first: FirstEventTimes): OutcomeEntry[] {
+  const entries: OutcomeEntry[] = [];
+  for (const event of OUTCOME_EVENTS) {
+    const at = first[event];
+    if (at !== null) entries.push({ event, label: SEND_STATUS_LABEL[event], at });
+  }
+  return entries.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/**
+ * The meta keys that hold a whole agreement body (SHA-5823).
+ *
+ * A declined event now freezes the presented document into its own meta, so
+ * `metaJson` can be tens of kilobytes. The operator's Detail cell used to
+ * print `metaJson` verbatim; left alone it would ship an entire contract into
+ * one `<td>` per declined row. Elided by key here, with its length kept, so
+ * the cell still says the body was frozen and how much of it there is.
+ *
+ * EVERY surface that renders `metaJson` outward shares this list — see
+ * `elideBulkyMeta`. The first round of this lane applied the elision to the
+ * `<td>` only, and `GET /api/v1/sends/{id}/events` went on returning the
+ * frozen body verbatim: a merged contract, with the recipient's legal name
+ * and address inside it, readable with a `sends:read`-only key, on an
+ * endpoint whose summary is "lifecycle log" and where no `/api/v1` response
+ * had ever carried a document body. Two surfaces reading one column need one
+ * list, or the next bulky key repeats that.
+ */
+const BULKY_META_KEYS: readonly string[] = ["bodyMarkdown"];
+
+/**
+ * One event's meta with every bulky key replaced by its length (SHA-5823).
+ *
+ * The companion to `summarizeEventMeta` for callers that need meta as an
+ * OBJECT rather than a line of cell text — today the REST event serializer.
+ *
+ * `<key>Chars` keeps the fact and the size and drops the content: a client
+ * still learns a body was frozen and how big it was, and fetches the text
+ * itself from the operator-gated evidence download, which is the
+ * full-fidelity path by design. A non-string under a bulky key counts 0
+ * rather than being passed through, so a malformed blob cannot smuggle the
+ * value back out under an elided key.
+ */
+export function elideBulkyMeta(meta: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(meta)) {
+    if (BULKY_META_KEYS.includes(key)) {
+      out[`${key}Chars`] = typeof value === "string" ? value.length : 0;
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * One event's meta as a short line for a table cell.
+ *
+ * Never the authority on what meta holds — the evidence JSON and the PDF
+ * carry it in full. This is the Detail column, so an unparseable blob is
+ * shown as itself (truncated) rather than hidden: a malformed value an
+ * operator can see is a bug they can report.
+ */
+export function summarizeEventMeta(metaJson: string, limit = 160): string {
+  const clip = (s: string): string => (s.length <= limit ? s : `${s.slice(0, limit - 1)}…`);
+  if (metaJson === "" || metaJson === "{}") return "—";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(metaJson);
+  } catch {
+    return clip(metaJson);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return clip(metaJson);
+  }
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (BULKY_META_KEYS.includes(key)) {
+      parts.push(`${key}: ${typeof value === "string" ? value.length : 0} chars`);
+      continue;
+    }
+    parts.push(`${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  }
+  return parts.length === 0 ? "—" : clip(parts.join(" · "));
+}
 
 /** Total read time across a send's `viewed` events, in seconds. */
 export function readSeconds(events: readonly { type: string; metaJson: string }[]): number {

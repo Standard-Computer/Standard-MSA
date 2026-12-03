@@ -541,6 +541,53 @@ test("a failed request-log write is reported on stderr, never silently dropped",
   assert.match(captured, /request-log write failed/);
 });
 
+test("the lifecycle log never returns the frozen agreement body (SHA-5823)", async () => {
+  // A declined event freezes the PRESENTED document into its own meta, so
+  // `metaJson` holds a whole contract with this recipient's legal name and
+  // address merged in. This endpoint returns meta, and reaches it on a
+  // `sends:read`-only key — narrower than any document scope, as the second
+  // half of this test shows. Returned verbatim it would publish a contract
+  // body on a lifecycle log, which is the one thing no /api/v1 response has
+  // ever done.
+  const created = await sendsRoute.POST(
+    request("POST", "/sends", {
+      body: { email: "refuser@mail.shadowpsa.com", legalName: "Refuser Dental LLC" },
+    }),
+  );
+  assert.equal(created.status, 201);
+  const send = await json(created);
+  const row = await prisma.send.findUniqueOrThrow({ where: { id: send.id } });
+  assert.ok((await evidence.declineSend(row.token, { reason: "no", ip: null, userAgent: null })).ok);
+
+  const readOnly = await keys.createApiKey("sends read only", ["sends:read"]);
+  const res = await eventsRoute.GET(
+    request("GET", `/sends/${send.id}/events`, { key: readOnly.plaintext }),
+    params({ id: String(send.id) }),
+  );
+  assert.equal(res.status, 200);
+  const raw = await res.clone().text();
+  const log = await json(res);
+  const declined = log.events.find((e: { type: string }) => e.type === "declined");
+  assert.ok(declined, "the decline is still in the log");
+
+  assert.equal(declined.meta.bodyMarkdown, undefined, "the body is NOT on the wire");
+  assert.equal(typeof declined.meta.bodyMarkdownChars, "number", "its size is, so a client knows");
+  assert.ok(declined.meta.bodyMarkdownChars > 0);
+  assert.equal(typeof declined.meta.bodyHash, "string", "and its hash, to fetch and verify by");
+  // Not just the parsed shape: the bytes. An elision that left the text
+  // somewhere else in the payload would still be a published contract.
+  assert.ok(!raw.includes("Refuser Dental LLC"), "no merged recipient text anywhere in the response");
+  assert.ok(raw.length < 2_000, `a lifecycle log, not a document store (${raw.length} bytes)`);
+
+  // Why the elision is load-bearing rather than cosmetic: this very key
+  // cannot read the document anywhere it is meant to be read.
+  const docs = await versionsRoute.GET(
+    request("GET", "/documents/msa/versions", { key: readOnly.plaintext }),
+    params({ slug: "msa" }),
+  );
+  assert.equal(docs.status, 403, "a sends:read key has no document scope at all");
+});
+
 test("openapi.json serves the spec for this instance, unauthenticated", async () => {
   const res = await openapiRoute.GET(new Request(`${BASE}/openapi.json`));
   assert.equal(res.status, 200);

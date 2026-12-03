@@ -3,10 +3,14 @@ import Link from "next/link";
 import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
+  FUNNEL_LABEL,
   firstEventTimes,
   funnelFor,
+  outcomeEntries,
   readSeconds,
+  sendStatusLabel,
   type Funnel,
+  type OutcomeEvent,
 } from "@/lib/sends/lifecycle";
 import { listNoticeCandidates } from "@/lib/sends/notices";
 import { projectDeliverySignalsForSends } from "@/lib/sends/projection";
@@ -21,7 +25,7 @@ function FunnelRow({ funnel }: { funnel: Funnel }) {
     <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
       {FUNNEL_STAGES.map((stage) => (
         <div key={stage} className="flex gap-1">
-          <dt className="text-slate-500">{stage}</dt>
+          <dt className="text-slate-500">{FUNNEL_LABEL[stage]}</dt>
           <dd className={funnel[stage] > 0 ? "font-medium text-slate-900" : "text-slate-400"}>
             {funnel[stage]}
           </dd>
@@ -32,6 +36,14 @@ function FunnelRow({ funnel }: { funnel: Funnel }) {
 }
 
 const STATUS_CLASS: Record<string, string> = {
+  accepted: "text-green-700",
+  declined: "text-amber-700",
+  bounced: "text-red-700",
+};
+
+/** The Outcome cell's ink, per disposition. Amber is already the decline's
+ *  colour on this screen; green and red match the Status column's. */
+const OUTCOME_CLASS: Record<OutcomeEvent, string> = {
   accepted: "text-green-700",
   declined: "text-amber-700",
   bounced: "text-red-700",
@@ -92,9 +104,20 @@ export default async function SendsPage({
         </Link>
       </div>
       <p className="mt-2 text-slate-600">
-        {sends.length} send{sends.length === 1 ? "" : "s"} · every open, click, read and
-        acceptance is logged against its own unique link. Each column shows the first time
-        that stage happened, in UTC.
+        {sends.length} send{sends.length === 1 ? "" : "s"} · every open, click, read,
+        acceptance and decline is logged against its own unique link. Each column shows the
+        first time that stage happened, in UTC.
+      </p>
+      {/* The one rule this table cannot show in a cell: `accepted` outranks
+          `declined` in the Status column, so a recipient who declined and
+          then changed their mind reads as Accepted there. Outcome keeps both,
+          and this says so — otherwise the decline looks like it vanished
+          (SHA-5823, GH #39). */}
+      <p className="mt-1 text-sm text-slate-500">
+        Status is the furthest point a send reached. Outcome lists how it actually ended —
+        a recipient who declines and later accepts keeps both entries, and the decline is
+        never removed. Evidence is downloadable for an acceptance <em>and</em> for a
+        decline.
       </p>
 
       {msg ? (
@@ -159,6 +182,7 @@ export default async function SendsPage({
                   {group.sends.map((send) => {
                     const first = firstEventTimes(send.events);
                     const seconds = readSeconds(send.events);
+                    const outcomes = outcomeEntries(first);
                     return (
                       <tr key={send.id} className="border-b border-slate-100">
                         <td className="px-1.5 py-2">
@@ -171,7 +195,7 @@ export default async function SendsPage({
                         </td>
                         <td className="px-1.5 py-2">v{send.documentVersion.version}</td>
                         <td className={`px-1.5 py-2 font-medium ${STATUS_CLASS[send.status] ?? "text-slate-700"}`}>
-                          {send.status}
+                          {sendStatusLabel(send.status)}
                         </td>
                         <td className="px-1.5 py-2 whitespace-nowrap">
                           <span title={send.createdAt.toISOString()}>{utcShort(send.createdAt)}</span>
@@ -193,31 +217,52 @@ export default async function SendsPage({
                             </td>
                           );
                         })}
+                        {/* Every terminal disposition this send reached, in the
+                            order it happened (SHA-5823). A decline is named
+                            "Declined" with its time, and a later acceptance
+                            is listed beneath it rather than replacing it —
+                            the Status column shows the furthest point
+                            reached, which is Accepted, so Outcome is where
+                            the decline stays visible. */}
                         <td className="px-1.5 py-2 whitespace-nowrap">
-                          {first.declined || first.bounced ? (
+                          {outcomes.length === 0 ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            outcomes.map((outcome) => (
+                              <div
+                                key={outcome.event}
+                                className={`font-medium ${OUTCOME_CLASS[outcome.event]}`}
+                                title={outcome.at.toISOString()}
+                              >
+                                {outcome.label} {utcShort(outcome.at)}
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        {/* A declined send has evidence too: what was shown
+                            and refused, by whom, from where (SHA-5823).
+                            The condition is `evidenceOutcomeOf`'s, spelled
+                            out against the same two facts — an acceptance
+                            RECORD or a declined event — so this cell cannot
+                            offer a link the route would 404, or withhold one
+                            it would serve. */}
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          {send.acceptance !== null ||
+                          outcomes.some((o) => o.event === "declined") ? (
                             <>
-                              {first.declined ? (
-                                <div className="text-amber-700" title={first.declined.toISOString()}>
-                                  declined {utcShort(first.declined)}
-                                </div>
-                              ) : null}
-                              {first.bounced ? (
-                                <div className="text-red-700" title={first.bounced.toISOString()}>
-                                  bounced {utcShort(first.bounced)}
-                                </div>
-                              ) : null}
+                              <Link
+                                href={`/sends/${send.id}/evidence/pdf`}
+                                className="text-blue-700"
+                              >
+                                PDF
+                              </Link>
+                              <span className="text-slate-400"> · </span>
+                              <Link href={`/sends/${send.id}/evidence`} className="text-blue-700">
+                                JSON
+                              </Link>
                             </>
                           ) : (
                             <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-1.5 py-2">
-                          {send.acceptance ? (
-                            <Link href={`/sends/${send.id}/evidence`} className="text-blue-700">
-                              download
-                            </Link>
-                          ) : (
-                            "—"
                           )}
                         </td>
                       </tr>
