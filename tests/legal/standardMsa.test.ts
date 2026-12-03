@@ -276,6 +276,10 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //   " \n" (one space)    AAA\nBBB  (one line)  "AAA BBB"
   //   "\t\n", "\n ", "\n"  AAA\nBBB  (one line)  "AAA BBB"
   //   "<br>", "<br/>"     AAABBB   (glued)     "AAABBB"
+  //   "<br><br>"          AAABBB   (glued)     "AAABBB"
+  //   "<!-- x -->"        AAABBB   (glued)     "AAABBB"
+  //   "<span></span>"     AAABBB   (glued)     "AAABBB"
+  //   "&nbsp;", "&#32;"   AAA BBB              "AAA BBB"
   //   ""  (nothing)       AAABBB   (glued)     "AAABBB"
   //   "\n\n" (blank line)  two <p>s              two blocks
   //
@@ -289,6 +293,16 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // because two tokens written with nothing between them is both the ugliest
   // shape (the phrases touch, in both renderers) and the one no separator
   // list can hold.
+  //
+  // `<br>` FLATTENS TO NOTHING, NOT TO "\n", and the table row above is why:
+  // both renderers GLUE across a `<br>`, so the empty joiner is the faithful
+  // normalisation of it and "\n" was a guess that happened to catch the
+  // single spelling. It mattered: with `<br>` → "\n", `<br><br>` normalised
+  // to "\n\n" and so landed in the blank-line carve-out below — which is
+  // exempt *because* a blank line means two paragraphs, and `<br><br>`
+  // renders one glued line. The arm broke the invariant its own carve-out
+  // states. (N1 of PR #38's round-5 review, measured true: `<br><br>` was
+  // 8/2 with this check green at the previous head, 7/3 now.)
   //
   // One trap worth leaving written down: STANDARD_MSA_BODY is a TEMPLATE
   // LITERAL, so a lone `\` at the end of a line there is a JavaScript line
@@ -306,32 +320,57 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   //     there is still `**\n` and not a bare break. That block is not the
   //     defect anyway: it is labelled, and one phrase per line is how a
   //     signature block should read.
-  //   - 13 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
-  //     newline-then-space, bare newline, <br>, <br/>, and both backslash
-  //     spellings — each 7/3 with THIS check among the failures. At the head
-  //     before this change only two of the 13 (bare newline, exactly two
-  //     spaces) were caught; the other 11 published identically and passed.
+  //   - 15 adjacency shapes — nothing, one/two/three/five spaces, tab, NBSP,
+  //     newline-then-space, bare newline, <br>, <br/>, <br><br>, <br> <br>,
+  //     and both backslash spellings — each 7/3 with THIS check among the
+  //     failures. At the head before the flattening landed only two of them
+  //     (bare newline, exactly two spaces) were caught; the rest published
+  //     identically and passed. <br><br> and <br> <br> were the last two to
+  //     fall, and they fell to the empty-string normalisation above, not to a
+  //     new list entry.
   //   - un-bold the signature block, i.e. the plain adjacency: REDS, as it
   //     did before. With the flattening removed it goes green with only the
   //     digest red, so this is load-bearing, not decoration.
+  //   - the two named gaps, &nbsp; and <!-- x -->: 8/2, this check green.
+  //     They are listed as mutants that DO NOT red on purpose — a gap nobody
+  //     has measured is indistinguishable from one nobody has.
   //
-  // REMAINING GAP, and after round 3 this is the only one: a phrase wrapped
-  // in emphasis pushes the real joiner out of the list, so the BOLDED form of
-  // that same adjacency is still invisible here (measured: 8/2, this check
-  // green). Reaching it means matching rendered text content rather than raw
-  // markdown, which is a design decision rather than a one-line fix; the body
-  // digest and the send arm below cover it meanwhile. That justification is
-  // true of the emphasis family ONLY — it was false of the break family,
-  // which is what the flattening above closed. (N2/N3 of PR #38's review:
-  // the note here claimed in round 1 that covering the hard break "would fail
-  // the suite on correct content", and in round 2 that the break family was
-  // covered when only one spelling of it was. Both were measured false.)
+  // REMAINING GAPS — TWO FAMILIES, named rather than counted, because what
+  // is left is open-ended and an earlier draft of this note said "after round
+  // 3 this is the only one" when it was not (N1 of round 5, measured true):
+  //
+  //   1. EMPHASIS. A phrase wrapped in emphasis pushes the real joiner out of
+  //      the list, so the BOLDED form of the same adjacency is invisible here
+  //      (measured: 8/2, this check green).
+  //   2. INLINE HTML AND ENTITIES that render to nothing or to a space —
+  //      `&nbsp;`, `&#32;`, `<!-- comment -->`, `<span></span>`, and anything
+  //      else of that shape. Each is 8/2 here, and each renders the two
+  //      phrases on one line in both renderers (the table above). `<br>` and
+  //      `<br><br>` belonged to this family and are the two the flattening
+  //      above now covers; the family itself has no finite spelling list,
+  //      which is the honest reason this is a gap and not an oversight.
+  //
+  // Both are reachable only by matching RENDERED TEXT CONTENT rather than raw
+  // markdown, and that is a design decision rather than a one-line fix —
+  // measured, so the claim is not just asserted: running this same joiner
+  // list over the concatenated run text of each markdownToPdfBlocks block
+  // reds the SHIPPED body, 12 hits, all of them the labelled Client
+  // signature block ("the Client" + "the Client's address of record", joined
+  // by the space the hard break becomes in a PDF paragraph). A rendered-text
+  // check therefore needs a notion of "labelled block" before it can replace
+  // this one. The body digest and the send arm below cover both families
+  // meanwhile. (N2/N3 of PR #38's review: the note here claimed in round 1
+  // that covering the hard break "would fail the suite on correct content",
+  // and in round 2 that the break family was covered when only one spelling
+  // of it was. Both were measured false.)
   //
   // NOT a gap, deliberately, and the reason is semantic rather than
-  // mechanical: two generic phrases separated by a BLANK line are two
-  // PARAGRAPHS — markdownToPdfBlocks returns two blocks and the embed two
-  // <p>s, where every whitespace spelling above returns one line. One phrase
+  // mechanical: two generic phrases separated by a BLANK LINE IN THE MARKDOWN
+  // are two PARAGRAPHS — markdownToPdfBlocks returns two blocks and the embed
+  // two <p>s, where every other spelling above returns one line. One phrase
   // per paragraph is ordinary document structure, not the STA-9105 run-on.
+  // This carve-out is about the source sequence "\n\n" only. `<br><br>` is
+  // not a blank line — it renders as one glued line and is caught.
   // Measured, so that the reason is not mistaken for a constraint:
   // collapsing "\n\n" as well leaves the shipped body 10/0 green and WOULD
   // catch the blank-line plant (7/3). So excluding it is a judgement about
@@ -340,7 +379,7 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // That was wrong, and non-blocking finding 1 of round 4 is right.)
   const JOINERS = ["", " ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n", "  \n"];
   const FLAT = PUBLIC
-    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "")
     .replace(/[ \t\u00a0]*\\?[ \t\u00a0]*\r?\n[ \t\u00a0]*/g, "\n");
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
