@@ -114,11 +114,30 @@ test("the starter set ships: the two SHA-2970 documents and the SHA-4501 website
     // acceptance and there is nobody to sign.
     ["hipaa-baa", "msa", "website-terms"],
   );
-  assert.equal(starterTemplate("msa")?.title, "Master Service Agreement");
+  // The starter's title is the document's own name. It is NOT the same string
+  // as documentKindLabel("msa") asserted above — that one labels the kind and
+  // stays "Master Service Agreement".
+  assert.equal(starterTemplate("msa")?.title, "Managed Services Agreement");
   assert.equal(starterTemplate("hipaa-baa")?.title, "HIPAA Business Associate Agreement");
   assert.equal(starterTemplate("website-terms")?.title, "Website Terms of Use");
   assert.equal(starterTemplate("nope"), null);
   assert.match(TEMPLATE_DISCLAIMER, /not legal advice/);
+});
+
+test("a starter's title is the name its own body gives it", () => {
+  // The title is the <h1> of /legal/<slug> and the PDF cover line, while the
+  // body's opening h2 is the agreement's own first words. If the two drift, a
+  // fresh install publishes a contract headed one thing that calls itself
+  // another in the clause the client accepts — and importTemplateAction
+  // hard-sets the title from here, so the operator has no way to fix it.
+  for (const t of STARTER_TEMPLATES) {
+    const firstLine = t.bodyMarkdown.split("\n", 1)[0];
+    assert.equal(
+      firstLine,
+      `## ${t.title}`,
+      `${t.slug}: title "${t.title}" but the body opens "${firstLine}"`,
+    );
+  }
 });
 
 test("every starter template's kind has a label, and no code branches on one", () => {

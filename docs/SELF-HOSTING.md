@@ -127,7 +127,7 @@ A fresh install has **zero documents** — `/legal` is empty and there is
 nothing to send until you author one. From the home page, open
 **Documents**:
 
-1. **Import a starter template** (Master Service Agreement, HIPAA Business
+1. **Import a starter template** (Managed Services Agreement, HIPAA Business
    Associate Agreement, Website Terms of Use) or create a blank document and
    paste your own text. Templates arrive as *your* draft — the body is
    Markdown with `{{variable}}` placeholders that fill from your MSP identity
@@ -151,6 +151,56 @@ send them to a named client. The Website Terms are for the case where there
 is **no known client** — a public page where continuing to use the site is
 the acceptance. They carry no signature block for that reason, and they say
 in section 5 that they do not govern the services your MSA governs.
+
+**The MSA starter has commercial terms in it, and they are somebody else's.**
+It is a full managed-services agreement contributed to this project — four
+sections, fifty-odd clauses — rather than a sketch, which is the point: a
+usable starting draft instead of an outline. The brand side of it needs
+nothing from you beyond the install settings above. The *money* side does,
+and so does the **prose**: read it, not just the table below. The document
+assumes a US practice — a dental or medical one — and names specific
+vendors inside its obligations. Four US carriers appear among the examples
+in the clause disclaiming responsibility for third-party failures; UniFi is
+the example firewall whose logs it will produce, with "or other designated
+and approved firewall" as the stated alternative; the Software Updates
+clause gives *you* complete discretion over when Windows updates are
+applied and to which systems; Microsoft Office is named as practice-critical
+software; and practice management, imaging and credit-charge systems and
+`DDS` e-waste disposal appear in the support and fee clauses. The
+vertical-specific ones are the last two — practice management, imaging and
+credit-charge systems, and the `DDS` e-waste fee — and if your clients are in
+another vertical those are yours to rewrite. The others are not vertical
+questions and want matching to how *you* operate, in any vertical: UniFi and
+Microsoft Office name the tooling you support, and the Software Updates clause
+states your own update policy. The carriers are not a coverage list and need
+no regional edit — that clause already generalises to "any other services
+provided by a third party".
+
+The commercial figures arrive as **draft defaults you edit**, and they are
+the contributor's figures, not a recommendation:
+
+| What | Default | Clause |
+|---|---|---|
+| Annual rate escalator, minimum / cap | 5% / 20% | A.11 |
+| Vendor cost pass-through multiplier | 1.3x | A.11 |
+| Early-termination charge | 90% of the remaining monthly recurring | A.13 |
+| Non-solicitation liquidated damages | $150,000.00 | A.8 |
+| Emergency investigation rate | $180 per hour | C.4 |
+| Late payment interest / finance charge | 10% / 1.5% per month (18% APR) | C.10 |
+| Service-quality credit | 20% of the affected monthly payment | C.14 |
+| Facility temperature / humidity limits | 60-80 °F / 75% | C.3 |
+
+Each is a `{{token}}` in the body with its value stored on your version, so
+editing it once changes every place it appears — **with one exception you
+have to handle yourself**: the late finance charge is two separate tokens,
+the monthly rate and the APR, because the clause states the same term twice
+("1.5% per month (18% APR)") and nothing here computes one from the other.
+Change one and change the other, or you will publish a sentence that
+contradicts itself. The notice periods, term
+lengths and dispute windows are prose; edit those in the draft the same way.
+And as below, with more force than usual for a document this long: have your
+own counsel read the whole thing before you publish it. It is an example,
+not legal advice, and nobody has reviewed it for your jurisdiction.
 
 **Downloading a PDF.** Every version row on `/documents/<slug>` has a **PDF**
 link, and each published document has one on `/legal` and on its own public

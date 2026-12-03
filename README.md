@@ -25,9 +25,14 @@ it runs in production.
   public page.
 - **Authoring built in** — the `/documents` screen creates, drafts,
   previews and publishes your documents, with MSA, HIPAA BAA and website
-  terms starter templates so a fresh install is never empty. **The templates are
-  examples, not legal advice** — have your own counsel review anything
-  before you publish or send it.
+  terms starter templates so a fresh install is never empty. The MSA starter
+  is a full managed-services agreement contributed to the project, not a
+  sketch — so the commercial terms in it (escalator, early-termination
+  charge, late-payment interest, emergency rate) arrive as *editable draft
+  defaults* that are somebody else's figures. See
+  [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md#put-your-msa-and-hipaa-baa-into-it)
+  for the list. **The templates are examples, not legal advice** — have your
+  own counsel review anything before you publish or send it.
 - **Onboarding wizard** — enter MSP identity once (name, legal name, address,
   owner/CEO, website, support email, support hours, public legal page URL,
   venue for governing law); preview the contract header; re-run any time.

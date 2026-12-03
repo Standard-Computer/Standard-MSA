@@ -93,18 +93,25 @@ test("a DRAFT says so on the cover, in the footer and in its filename", async ()
 test("the rendered agreement text really is in the bytes, in order", async () => {
   const bytes = await renderPdf(markdownToPdfBlocks(publicBody("msa")), meta());
   const text = pdfText(bytes);
+  // Headings and prose from the MSA starter's OWN body. SHA-5802 replaced
+  // that body with the contributed Managed Services Agreement, so the
+  // phrases moved; "Managed Services Agreement" is the body's heading, which
+  // is a different string from the document TITLE the cover prints from
+  // `meta()` and is therefore still evidence the body reached the bytes.
   for (const phrase of [
-    "Master Service Agreement",
+    "Managed Services Agreement",
     "Standard Computer LLC",
-    "Services",
-    "Term and Termination",
-    "Limitation of Liability",
-    "Acceptance",
+    "Parties and Relationship",
+    "Term of Agreement",
+    "Limitations of Liability",
+    "Agreement Acceptance",
   ]) {
     assert.ok(text.includes(phrase), `the PDF says "${phrase}"`);
   }
-  const first = text.indexOf("Services");
-  const last = text.indexOf("Limitation of Liability");
+  // Near the start against near the end of a document that now runs to tens
+  // of pages, so this also fails if the renderer were to drop the tail.
+  const first = text.indexOf("Parties and Relationship");
+  const last = text.indexOf("Limitations of Liability");
   assert.ok(first < last && first !== -1, "clauses are drawn in document order");
 });
 
