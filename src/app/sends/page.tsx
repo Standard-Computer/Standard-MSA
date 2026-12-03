@@ -240,9 +240,15 @@ export default async function SendsPage({
                           )}
                         </td>
                         {/* A declined send has evidence too: what was shown
-                            and refused, by whom, from where (SHA-5823). */}
+                            and refused, by whom, from where (SHA-5823).
+                            The condition is `evidenceOutcomeOf`'s, spelled
+                            out against the same two facts — an acceptance
+                            RECORD or a declined event — so this cell cannot
+                            offer a link the route would 404, or withhold one
+                            it would serve. */}
                         <td className="px-1.5 py-2 whitespace-nowrap">
-                          {outcomes.some((o) => o.event !== "bounced") ? (
+                          {send.acceptance !== null ||
+                          outcomes.some((o) => o.event === "declined") ? (
                             <>
                               <Link
                                 href={`/sends/${send.id}/evidence/pdf`}

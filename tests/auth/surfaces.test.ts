@@ -119,6 +119,19 @@ test("the specific evidence entry wins over the general /sends/[id] entry", () =
   assert.ok(evidence < detail, "/sends/[id]/evidence must be listed before /sends/[id]");
 });
 
+test("the evidence PDF is its own entry, refused as data (SHA-5823)", () => {
+  // Four segments, so the three-segment JSON entry above it does NOT match:
+  // without an entry of its own the PDF falls to UNMATCHED, which classifies
+  // it as an operator SCREEN and would answer a download with a 303 to a
+  // login form. Both halves asserted, since the first is what makes the
+  // second necessary rather than decorative.
+  assert.equal(matchesPattern("/sends/[id]/evidence", "/sends/1/evidence/pdf"), false);
+  const surface = classifyPath("/sends/1/evidence/pdf");
+  assert.equal(surface.pattern, "/sends/[id]/evidence/pdf");
+  assert.equal(surface.kind, "operator");
+  assert.equal(surface.refusal, "status");
+});
+
 test("every public and machine entry records why it needs no session", () => {
   for (const surface of SURFACES) {
     if (surface.kind === "operator") continue;

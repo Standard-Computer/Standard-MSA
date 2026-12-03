@@ -104,7 +104,10 @@ function eventRows(send: SendWithTrail, zone: string): EvidenceEventRow[] {
       ip: orUnknown(event.ip),
       userAgent: orUnknown(event.userAgent),
       geo: geoCell(event.metaJson),
-      detail: summarizeEventMeta(event.metaJson),
+      // A longer budget than the operator table's: a PDF cell wraps, so the
+      // frozen body's 64-hex hash fits whole here rather than being cut
+      // mid-string the way it is in a 160-character HTML cell.
+      detail: summarizeEventMeta(event.metaJson, 400),
     });
   }
   return rows;

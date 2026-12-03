@@ -205,6 +205,7 @@ test("the nav does not grow on a public or machine surface", () => {
     // Operator, but a download: a route handler renders no layout.
     "/visits/export",
     "/sends/1/evidence",
+    "/sends/1/evidence/pdf",
   ]) {
     assert.equal(shouldRenderOperatorNav(pathname), false, `${pathname} gets no nav`);
   }

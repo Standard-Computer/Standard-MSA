@@ -204,6 +204,14 @@ export type DeclineInput = {
  * refused. "What was on screen when they said no" is the only question a
  * decline record answers.
  *
+ * What it costs, so the next reader does not have to measure it: `/sends`
+ * loads every send with its whole trail, so a declined send's body is now
+ * read on that screen. That is the shape acceptance ALREADY has — the same
+ * include pulls `acceptance.evidenceJson`, which holds the full signed body
+ * for every accepted send — so this is symmetry rather than a new class of
+ * cost. Narrowing that shared include is its own lane; nothing here should
+ * be read as a reason to freeze less.
+ *
  * The freeze is BEST EFFORT and deliberately cannot fail the decline. A
  * recipient saying no must always be recorded; an install with no MSP
  * identity row, or a render that throws for any other reason, records the
