@@ -616,7 +616,11 @@ test("POST /sends still sends the MSA IN FORCE by slug — the refusal is not bl
   const body = await res.json();
   assert.equal(body.document.slug, inForce.slug);
   assert.equal(body.document.version, 1);
-  assert.ok(body.documentUrl.includes("https://msa.example.com/msa/"));
+  // The whole URL, not a substring of it: a `.includes("https://host/")`
+  // assertion is CodeQL's incomplete-URL-sanitization pattern even in a test,
+  // and it would also pass on a URL with that text buried mid-string.
+  const send = await prisma.send.findFirstOrThrow();
+  assert.equal(body.documentUrl, `https://msa.example.com/msa/${send.token}`);
   assert.equal(await prisma.send.count(), 1);
 });
 
