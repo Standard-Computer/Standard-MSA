@@ -53,7 +53,8 @@ it runs in production.
 - **Evidence you can hand to a lawyer** — every accepted *and* every declined
   send downloads two ways from `/sends`: a human-readable **PDF** carrying the
   agreement text as it was signed (or as it was presented and refused), a
-  chronological event log with times, IP, browser and approximate region, and
+  chronological event log with times, IP, browser and — where your proxy
+  already supplies it, with no external lookup — approximate region, and
   a signature block at the bottom with the typed name, email, IP, timestamp,
   outcome and the document's SHA-256; plus the machine-readable **JSON** for a
   system that wants to parse it. A decline is recorded with the same rigour as

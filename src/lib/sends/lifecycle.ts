@@ -294,8 +294,42 @@ export function outcomeEntries(first: FirstEventTimes): OutcomeEntry[] {
  * print `metaJson` verbatim; left alone it would ship an entire contract into
  * one `<td>` per declined row. Elided by key here, with its length kept, so
  * the cell still says the body was frozen and how much of it there is.
+ *
+ * EVERY surface that renders `metaJson` outward shares this list — see
+ * `elideBulkyMeta`. The first round of this lane applied the elision to the
+ * `<td>` only, and `GET /api/v1/sends/{id}/events` went on returning the
+ * frozen body verbatim: a merged contract, with the recipient's legal name
+ * and address inside it, readable with a `sends:read`-only key, on an
+ * endpoint whose summary is "lifecycle log" and where no `/api/v1` response
+ * had ever carried a document body. Two surfaces reading one column need one
+ * list, or the next bulky key repeats that.
  */
 const BULKY_META_KEYS: readonly string[] = ["bodyMarkdown"];
+
+/**
+ * One event's meta with every bulky key replaced by its length (SHA-5823).
+ *
+ * The companion to `summarizeEventMeta` for callers that need meta as an
+ * OBJECT rather than a line of cell text — today the REST event serializer.
+ *
+ * `<key>Chars` keeps the fact and the size and drops the content: a client
+ * still learns a body was frozen and how big it was, and fetches the text
+ * itself from the operator-gated evidence download, which is the
+ * full-fidelity path by design. A non-string under a bulky key counts 0
+ * rather than being passed through, so a malformed blob cannot smuggle the
+ * value back out under an elided key.
+ */
+export function elideBulkyMeta(meta: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(meta)) {
+    if (BULKY_META_KEYS.includes(key)) {
+      out[`${key}Chars`] = typeof value === "string" ? value.length : 0;
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
 
 /**
  * One event's meta as a short line for a table cell.

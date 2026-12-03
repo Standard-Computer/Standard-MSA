@@ -293,7 +293,16 @@ test("a declined send has a PDF too: outcome Declined, the log, the IP, the bloc
   assert.ok(carries(text, "Bruno Castillo"), "the name on the send, since a decline types none");
   assert.ok(carries(text, "bruno@zenith.example.test"));
   assert.ok(carries(text, "Outcome Declined"), "the outcome field says so too");
-  assert.match(squash(text), /[0-9a-f]{64}/, "the SHA-256 of what was presented");
+  // The EXACT hash the decline froze, not merely "some 64-hex run appears":
+  // a loose /[0-9a-f]{64}/ passes on any hash anywhere in the file, including
+  // one belonging to a different body.
+  const declineEvent = evidence.firstDeclineOf((await sends.sendById(brunoSendId))!);
+  const declineFrozen = evidence.frozenBodyFrom(declineEvent!.metaJson);
+  assert.ok(declineFrozen, "the decline froze a body to hash in the first place");
+  assert.ok(
+    carries(text, declineFrozen.bodyHash),
+    "the SHA-256 of what was presented, matching the frozen copy",
+  );
   assert.doesNotMatch(text, /Signed by \(typed\)/);
   assert.doesNotMatch(text, /DRAFT - NOT PUBLISHED/, "an evidence record is not a draft");
 });
@@ -397,6 +406,102 @@ test("a decline with no frozen copy admits it rather than re-rendering silently"
   // The log is unaffected by a missing body, which is the point of saying so.
   assert.match(text, /Event log/);
   assert.ok(carries(text, "Outcome Declined"));
+});
+
+test("a decline whose body cannot be re-rendered either still produces the log", async () => {
+  const { send } = await sends.createSend(versionId, { email: "norender@acme.example.test" });
+  await evidence.declineSend(send.token, { reason: "", ip: "203.0.113.77", userAgent: null });
+  const declined = evidence.firstDeclineOf((await sends.sendById(send.id))!);
+  await prisma.sendEvent.update({
+    where: { id: declined!.id },
+    data: { metaJson: JSON.stringify({ reason: "" }) },
+  });
+
+  // The third branch, and the only one no data value can reach: the frozen
+  // copy is gone AND the live re-render throws too. Both reads of the MSP
+  // identity go through the same client — the PDF header's own, then
+  // `renderSendDocument`'s — so only the SECOND may fail, which is precisely
+  // the production shape of this branch: a transient database error between
+  // two reads. Failing both instead would throw before the render is even
+  // attempted, and prove nothing about the branch.
+  const realFindFirst = prisma.mspIdentity.findFirst.bind(prisma.mspIdentity);
+  let calls = 0;
+  prisma.mspIdentity.findFirst = ((...args: unknown[]) => {
+    calls += 1;
+    if (calls > 1) throw new Error("simulated transient database failure inside the render");
+    return realFindFirst(...(args as Parameters<typeof realFindFirst>));
+  }) as typeof prisma.mspIdentity.findFirst;
+  let text: string;
+  try {
+    text = await pdfTextFor(send.id);
+  } finally {
+    prisma.mspIdentity.findFirst = realFindFirst;
+  }
+  assert.ok(calls > 1, "the render was actually attempted, not skipped");
+
+  assert.match(text, /Not available/, "it admits the text is absent");
+  assert.doesNotMatch(text, /RE-RENDERED, not frozen/, "nothing was re-rendered");
+  // The whole point of the branch: a failure to show the WORDS never costs
+  // the record of the refusal.
+  assert.match(text, /Event log/);
+  assert.ok(carries(text, "203.0.113.77"), "the IP it was declined from survives");
+  assert.ok(carries(text, "Outcome Declined"));
+  assert.ok(carries(text, "No hash is recorded"), "and it does not assert words it cannot show");
+});
+
+test("a body too large to freeze keeps its hash, and the hash checks the re-render", async () => {
+  // Over `FROZEN_BODY_MAX_CHARS` the event keeps the SHA-256 and drops the
+  // text, so the one write that records a refusal cannot be the thing the
+  // freeze made too big to store.
+  const bulk = `${BODY}\n\n${"Filler clause text. ".repeat(20_000)}`;
+  assert.ok(bulk.length > evidence.FROZEN_BODY_MAX_CHARS, "the fixture is actually over the bound");
+  const bigDoc = await prisma.legalDocument.create({
+    data: { slug: "msa-bulk", title: "Bulky Agreement", kind: "msa" },
+  });
+  const bigVersion = await prisma.legalDocumentVersion.create({
+    data: {
+      documentId: bigDoc.id,
+      version: 1,
+      bodyMarkdown: bulk,
+      variablesJson: "{}",
+      publishedAt: new Date("2026-11-01T00:00:00Z"),
+      publicId: "msa-bulk-v1",
+    },
+  });
+  const { send } = await sends.createSend(bigVersion.id, {
+    email: "bulky@acme.example.test",
+    legalName: "Bulky Co LLC",
+  });
+  const declined = await evidence.declineSend(send.token, {
+    reason: "Too long to read",
+    ip: "203.0.113.91",
+    userAgent: null,
+  });
+  assert.ok(declined.ok, "the refusal lands regardless of the body's size");
+
+  const event = evidence.firstDeclineOf((await sends.sendById(send.id))!);
+  const meta = JSON.parse(event!.metaJson) as Record<string, unknown>;
+  assert.equal(meta.bodyMarkdown, undefined, "the text is not inlined on the event");
+  assert.equal(typeof meta.bodyHash, "string", "but its hash is");
+  assert.equal(evidence.frozenBodyFrom(event!.metaJson), null, "so there is no body to show");
+  assert.equal(evidence.frozenHashFrom(event!.metaJson), meta.bodyHash, "and the hash is readable");
+
+  // Nothing changed between the decline and now, so the re-render must hash
+  // to the recorded value — which is what makes the hash worth keeping.
+  const text = await pdfTextFor(send.id);
+  assert.match(text, /RE-RENDERED, not frozen/);
+  assert.ok(carries(text, `recorded at the time (${meta.bodyHash as string})`));
+  assert.match(text, /matches it exactly/);
+  assert.ok(carries(text, "Outcome Declined"));
+  assert.ok(carries(text, "203.0.113.91"));
+
+  // The JSON export reads the hash on its own, so an over-size freeze does
+  // not read there as no freeze at all.
+  const res = await getJson(send.id, cookie);
+  assert.equal(res.status, 200);
+  const blob = JSON.parse(await res.text()) as Record<string, unknown>;
+  assert.equal(blob.bodyMarkdown, null);
+  assert.equal(blob.bodyHash, meta.bodyHash);
 });
 
 // ── Accept after decline, and decline after accept ──────────────────────────

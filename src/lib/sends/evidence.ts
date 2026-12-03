@@ -225,13 +225,16 @@ export async function declineSend(token: string, input: DeclineInput): Promise<D
     return { ok: false, error: "This agreement has already been accepted." };
   }
 
-  let frozen: { bodyMarkdown: string; bodyHash: string } | null = null;
+  let frozen: { bodyMarkdown?: string; bodyHash: string } | null = null;
   try {
     // No `acceptedAt` override: an unaccepted send's date tokens resolve to
     // the generic "the date of acceptance" wording, which is exactly the text
     // the recipient was looking at when they declined.
     const rendered = await renderSendDocument(send);
-    frozen = { bodyMarkdown: rendered.markdown, bodyHash: rendered.bodyHash };
+    frozen =
+      rendered.markdown.length > FROZEN_BODY_MAX_CHARS
+        ? { bodyHash: rendered.bodyHash }
+        : { bodyMarkdown: rendered.markdown, bodyHash: rendered.bodyHash };
   } catch {
     // See the note above: the decline is the fact that must land.
   }
@@ -249,6 +252,24 @@ export async function declineSend(token: string, input: DeclineInput): Promise<D
   return { ok: true };
 }
 
+/**
+ * The largest presented body a declined event will inline, in characters.
+ *
+ * The freeze is the one thing this lane added to the decline WRITE, so it is
+ * the one thing that can make that write fail — and the write it would fail
+ * is the only record that a recipient refused. Above the bound the event
+ * keeps the SHA-256 and drops the text, which GH #39 allows in as many words
+ * ("a SHA-256 of the body plus a version reference" when the body is truly
+ * too large), so the refusal still lands and the hash still proves what was
+ * on screen against any later re-render.
+ *
+ * 256,000 is a bound on a pathological template, not on a real agreement: a
+ * merged MSA measures about 21,000 characters, so this is more than ten times
+ * the largest plausible document and far below any size a `text` column
+ * minds. It exists so the failure is impossible rather than merely unlikely.
+ */
+export const FROZEN_BODY_MAX_CHARS = 256_000;
+
 /** The frozen presented body a declined event carries, when it has one. */
 export function frozenBodyFrom(metaJson: string): { bodyMarkdown: string; bodyHash: string } | null {
   try {
@@ -258,6 +279,27 @@ export function frozenBodyFrom(metaJson: string): { bodyMarkdown: string; bodyHa
     if (typeof meta.bodyMarkdown !== "string" || meta.bodyMarkdown === "") return null;
     if (typeof meta.bodyHash !== "string" || meta.bodyHash === "") return null;
     return { bodyMarkdown: meta.bodyMarkdown, bodyHash: meta.bodyHash };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The hash of the presented body a declined event recorded, text or not.
+ *
+ * Separate from `frozenBodyFrom` because the two answer different questions.
+ * That one asks "can I show the words?" and must have both keys. This asks
+ * "was the presented text identified at the time?", which is still true when
+ * the body was over `FROZEN_BODY_MAX_CHARS` and only the hash was kept — and
+ * a recorded hash is what lets an evidence surface say whether a re-render
+ * matches what the recipient actually saw.
+ */
+export function frozenHashFrom(metaJson: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(metaJson);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const hash = (parsed as { bodyHash?: unknown }).bodyHash;
+    return typeof hash === "string" && hash !== "" ? hash : null;
   } catch {
     return null;
   }
@@ -326,7 +368,9 @@ export function buildDeclineEvidence(send: SendWithTrail, capturedAt: Date): unk
     /** The words that were REFUSED, frozen at decline. Null when the freeze
      *  could not run — never a later re-render passed off as the original. */
     bodyMarkdown: frozen?.bodyMarkdown ?? null,
-    bodyHash: frozen?.bodyHash ?? null,
+    /** Read on its own, so an over-size freeze that kept only the hash still
+     *  identifies the presented text here rather than reading as no freeze. */
+    bodyHash: decline ? frozenHashFrom(decline.metaJson) : null,
     /** Present and later: a decline is reversible, so the trail is live. */
     acceptedAt: send.acceptedAt,
     trail: send.events.map((e) => ({

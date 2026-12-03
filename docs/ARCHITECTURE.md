@@ -42,7 +42,13 @@ change: the engine is type-agnostic (principle 1), so the BAA is a second
    and both endings download as a human-readable PDF and as JSON from
    `/sends/[id]/evidence[/pdf]`. The send-scoped PDF builder is deliberately
    separate from `documentVersionPdf`, which takes no send and so cannot leak
-   a recipient onto a public `/legal` download.
+   a recipient onto a public `/legal` download. A frozen body lives in a
+   column two surfaces render outward, so BOTH elide it through one shared
+   list (`elideBulkyMeta`): the operator's Detail cell, and the REST event
+   log, which would otherwise return a merged contract under `sends:read` —
+   a scope that cannot read the document anywhere else. Above
+   `FROZEN_BODY_MAX_CHARS` the event keeps only the hash, so the freeze can
+   never be what makes the write recording a refusal fail.
 5. **Email failures are data, not exceptions.** The transport returns
    `{ok} | {ok:false, error}`; callers store a skip/failure reason and the
    sweep classifies recipient-attributable (terminal) vs infra (retry).

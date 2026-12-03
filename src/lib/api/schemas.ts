@@ -148,7 +148,14 @@ export const SendCreatedSchema = SendSchema.extend({ delivery: DeliveryInfoSchem
 export const SendEventSchema = z.object({
   type: z.string(),
   occurredAt: z.iso.datetime(),
-  meta: z.record(z.string(), z.unknown()),
+  meta: z
+    .record(z.string(), z.unknown())
+    .describe(
+      "Per-type detail. Free-form, but never an agreement body: a declined event " +
+        "freezes the document as presented, and this surface reports it as " +
+        "bodyMarkdownChars plus bodyHash rather than the text. Fetch the text from " +
+        "the operator-gated evidence download.",
+    ),
 });
 
 export const DocumentVersionSchema = z.object({

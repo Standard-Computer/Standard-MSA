@@ -77,6 +77,13 @@ curl -s -H "$AUTH" "$BASE/sends/12"
 curl -s -H "$AUTH" "$BASE/sends/12/events"
 ```
 
+`GET /sends/{id}/events` is a lifecycle log, not a document store. A declined
+event freezes the agreement exactly as the recipient saw it, and this endpoint
+reports that copy as `meta.bodyMarkdownChars` and `meta.bodyHash` — the size
+and the SHA-256 — never the text, which would otherwise put a merged contract
+behind a `sends:read` key. The text itself downloads from the operator-gated
+evidence PDF and JSON on `/sends`.
+
 Notes on `POST /sends`:
 
 - `documentUrl` is the unique per-recipient link — surface it in your tool;

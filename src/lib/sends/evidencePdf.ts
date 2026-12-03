@@ -28,7 +28,7 @@ import {
   type EvidenceEventRow,
   type EvidenceOutcome,
 } from "./evidenceDoc";
-import { firstDeclineOf, frozenBodyFrom } from "./evidence";
+import { firstDeclineOf, frozenBodyFrom, frozenHashFrom } from "./evidence";
 import { readSeconds, summarizeEventMeta } from "./lifecycle";
 import { renderSendDocument } from "./render";
 import { sendById, type SendWithTrail } from "./sends";
@@ -167,20 +167,40 @@ export async function sendEvidencePdf(
         "declined. A later edit to the template cannot change it.";
 
   if (frozen === null) {
+    // A freeze that kept only the hash (over `FROZEN_BODY_MAX_CHARS`) leaves
+    // no text to show but DOES identify what was on screen. Saying so is the
+    // difference between "we never captured this" and "we captured its
+    // fingerprint", and on a re-render it turns the fingerprint into a check.
+    const recordedHash = decline ? frozenHashFrom(decline.metaJson) : null;
     try {
       const rendered = await renderSendDocument(send);
       agreementMarkdown = rendered.markdown;
+      // The hash of the text actually reproduced below — never the recorded
+      // one, because the signature block's own wording promises that
+      // re-hashing the text in this file reproduces this value.
       bodySha256 = rendered.bodyHash;
       agreementNote =
         "RE-RENDERED, not frozen: no captured copy of this agreement was stored for " +
         "this send, so the text below is how it renders now. It may differ from what " +
         "the recipient saw if the template or the MSP's own details have changed since.";
+      if (recordedHash !== null) {
+        agreementNote +=
+          ` The SHA-256 of the text as presented WAS recorded at the time (${recordedHash}), and the ` +
+          (recordedHash === rendered.bodyHash
+            ? "re-render below matches it exactly, so these are the words that were refused."
+            : "re-render below does NOT match it: this text differs from what was presented.");
+      }
     } catch {
       agreementMarkdown = null;
       bodySha256 = null;
       agreementNote =
-        "Not available: no captured copy of this agreement was stored for this send, " +
-        "and it could not be rendered now. The event log below is unaffected.";
+        recordedHash === null
+          ? "Not available: no captured copy of this agreement was stored for this send, " +
+            "and it could not be rendered now. The event log below is unaffected."
+          : "Not available: the agreement text was too large to store on the event and " +
+            "could not be rendered now, so it is not reproduced here. Its SHA-256 as " +
+            `presented was recorded at the time (${recordedHash}). The event log below ` +
+            "is unaffected.";
     }
   }
 

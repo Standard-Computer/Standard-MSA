@@ -5,6 +5,7 @@
 // are structural (just the fields each serializer reads) so this module
 // never imports the persistence layer.
 
+import { elideBulkyMeta } from "@/lib/sends/lifecycle";
 import { sendUrl } from "@/lib/sends/tokens";
 
 export function apiBaseUrl(req?: Request): string {
@@ -84,10 +85,27 @@ export function serializeSend(send: SendRow, baseUrl: string) {
   };
 }
 
+/**
+ * One event for the wire — meta ELIDED, never verbatim (SHA-5823).
+ *
+ * A declined event's meta holds the whole frozen agreement, merged with this
+ * recipient's legal name and address. This response is reachable with a
+ * `sends:read`-only key, which is narrower than any document scope — the
+ * same key is 403 on `/api/v1/documents/{slug}/versions` — so returning the
+ * column as it sits would publish a contract body on a lifecycle endpoint.
+ * `elideBulkyMeta` is shared with the operator's Detail cell so the two
+ * cannot diverge again; the body itself stays on the operator-gated
+ * evidence downloads.
+ */
 export function serializeSendEvent(event: SendEventRow) {
   let meta: unknown = {};
   try {
-    meta = JSON.parse(event.metaJson);
+    const parsed: unknown = JSON.parse(event.metaJson);
+    // A non-object blob has no keys to elide and is passed through as before.
+    meta =
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? elideBulkyMeta(parsed as Record<string, unknown>)
+        : parsed;
   } catch {
     // A malformed blob loses its meta, not the event.
   }
