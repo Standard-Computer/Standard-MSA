@@ -262,6 +262,21 @@ test("no two generic client phrases end up side by side (the STA-9105 rule)", ()
   // variable, which this repo's eslint-plugin-security flags (and which
   // tests/legal/debrand.test.ts avoids the same way). They cover the
   // punctuation a drafter actually separates two merge fields with.
+  //
+  // KNOWN GAP, deliberately not closed here (N2 of PR #38's review). The
+  // markdown hard break (two spaces then a newline) is absent from the list,
+  // and emphasis markers around a phrase push the real joiner out of it too
+  // — so the Client signature block, which is the client's legal name in
+  // bold, a hard break, then the client's address, is two generic phrases
+  // with nothing but that break between them, and this check stays green on
+  // it. That block is NOT the STA-9105 defect: it is a labelled signature
+  // block, where one phrase per line is how it should read. Adding the hard
+  // break to the list would therefore fail the suite on correct content, and
+  // making the rule right needs a notion of "inside a labelled block", which
+  // is a design decision rather than a one-line fix. Measured in review: a
+  // {{client_city}} planted on a hard-broken line after {{client_address}}
+  // passed THIS check and was killed twice over, by the body digest and by
+  // the send arm below.
   const JOINERS = [" ", ", ", ",  ", " (", ", (", "; ", " - ", " — ", " ", "\n"];
   const phrases = Object.values(GENERIC_PUBLIC);
   for (const a of phrases) {
@@ -316,8 +331,11 @@ test("client and signer tokens are prose on /legal and real values on a send", (
 // ── Still a PDF ─────────────────────────────────────────────────────────────
 
 test("the whole agreement still downloads as a PDF (#22 holds for this length)", async () => {
+  // The title comes from the starter, exactly as the real route does
+  // (src/app/legal/[slug]/[version]/pdf/route.ts passes the document's own
+  // title), so a title that stopped matching the body is visible here too.
   const bytes = await renderPdf(markdownToPdfBlocks(PUBLIC), {
-    title: "Master Service Agreement",
+    title: starterTemplate("msa")!.title,
     version: 1,
     effectiveDate: "2026-12-03",
     draft: false,
@@ -338,4 +356,15 @@ test("the whole agreement still downloads as a PDF (#22 holds for this length)",
   assert.ok(text.includes("Northwind Managed IT LLC"), "the deployer's brand is not in the PDF");
   assert.ok(!text.includes("{{"), "a raw token reached the PDF");
   assert.ok(!text.includes("[unset:"), "a labelled blank reached the PDF");
+
+  // The cover line and the body's own first heading are the same words, in
+  // that order. Before the title fix this PDF read "Master Service Agreement
+  // … Managed Services Agreement" across its first two lines.
+  const name = "Managed Services Agreement";
+  assert.equal(text.indexOf(name), 0, `the PDF does not open "${name}": ${text.slice(0, 80)}`);
+  assert.ok(
+    text.indexOf(name, 1) > 0 && text.indexOf(name, 1) < first,
+    "the body's own opening heading is not under the cover line",
+  );
+  assert.ok(!text.includes("Master Service Agreement"), "the old title reached the PDF");
 });

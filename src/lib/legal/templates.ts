@@ -208,11 +208,18 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
     slug: "msa",
     kind: "msa",
-    // The listing/short name stays as it is — GH #35 allows it, and this is
-    // the string the /documents picker and DOCUMENT_KIND_LABELS already use.
-    // The body's own heading is "Managed Services Agreement", which is what
-    // the author's document calls itself.
-    title: "Master Service Agreement",
+    // A document's title must be what the document calls itself. This one is
+    // the <h1> of /legal/<slug> and the PDF cover line, so if it disagreed
+    // with the body's own opening heading a fresh install would publish a
+    // contract headed one thing that names itself another in the acceptance
+    // clause the client is bound by — and importTemplateAction hard-sets the
+    // title, so no operator could correct it. tests/legal/standardMsa.test.ts
+    // pins the two to each other for that reason.
+    //
+    // DOCUMENT_KIND_LABELS.msa (../legal/authoringRules.ts) and the
+    // <option value="msa"> on /documents/new are a different string: they
+    // label the KIND, not this document, and they stay as they are.
+    title: "Managed Services Agreement",
     variables: STANDARD_MSA_DEFAULTS,
     bodyMarkdown: STANDARD_MSA_BODY,
   },

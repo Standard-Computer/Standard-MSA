@@ -72,12 +72,37 @@
 //    because they state what the hardware needs rather than a term either
 //    party negotiates.
 //
+// 5. WHITESPACE AND MARKDOWN ESCAPES, no words and no legal effect. One
+//    U+00A0 NO-BREAK SPACE in the source is an ordinary space here, in
+//    section D clause 10 item 5 ("…PROVIDER's insurance policy or UP TO THE
+//    FEES ACTUALLY PAID…"); and the source's two `\$` escapes left with the
+//    two dollar figures they escaped, which are now {{tokens}}. Listed
+//    because the value of this list is that it is EXHAUSTIVE: the next
+//    person to audit the transcription reconciles to it, and should not have
+//    to wonder whether they found a class nobody wrote down. (Raised as N1 by
+//    the independent review of PR #38, which reconstructed the source and
+//    diffed it rather than trusting this comment.)
+//
 // The transcription is pinned by tests/legal/standardMsa.test.ts, which
 // holds the token inventory, the heading shape, the defaults and the
 // no-leak/no-raw-token/round-trip-to-PDF properties.
+//
+// A NOTE ON THE TWO LATE-CHARGE TOKENS. late_finance_charge_monthly_percent
+// and late_finance_charge_apr_percent state ONE term twice — the source's
+// words are "1.5% per month (18% APR)" — and nothing derives one from the
+// other, because the template system has no computed values and the
+// transcription may not reword the clause. An operator who edits one must
+// edit the other; docs/SELF-HOSTING.md says so beside the figures.
 
-/** Draft defaults for the numeric terms in the body above. */
-export const STANDARD_MSA_DEFAULTS: Record<string, string> = {
+/**
+ * Draft defaults for the numeric terms in the body above.
+ *
+ * `as const satisfies` rather than an annotation: these twelve values are an
+ * installer's commercial terms, and this module export is the only handle on
+ * them (`starterTemplate("msa").variables` is reference-identical to it), so
+ * they are frozen at the type level.
+ */
+export const STANDARD_MSA_DEFAULTS = {
   nonsolicit_liquidated_damages: "$150,000.00",
   vendor_cost_increase_multiplier: "1.3",
   minimum_annual_increase_percent: "5",
@@ -90,7 +115,7 @@ export const STANDARD_MSA_DEFAULTS: Record<string, string> = {
   late_finance_charge_monthly_percent: "1.5",
   late_finance_charge_apr_percent: "18",
   service_quality_reduction_percent: "20",
-};
+} as const satisfies Record<string, string>;
 
 export const STANDARD_MSA_BODY = `## Managed Services Agreement
 

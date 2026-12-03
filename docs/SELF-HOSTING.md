@@ -127,7 +127,7 @@ A fresh install has **zero documents** — `/legal` is empty and there is
 nothing to send until you author one. From the home page, open
 **Documents**:
 
-1. **Import a starter template** (Master Service Agreement, HIPAA Business
+1. **Import a starter template** (Managed Services Agreement, HIPAA Business
    Associate Agreement, Website Terms of Use) or create a blank document and
    paste your own text. Templates arrive as *your* draft — the body is
    Markdown with `{{variable}}` placeholders that fill from your MSP identity
@@ -156,9 +156,19 @@ in section 5 that they do not govern the services your MSA governs.
 It is a full managed-services agreement contributed to this project — four
 sections, fifty-odd clauses — rather than a sketch, which is the point: a
 usable starting draft instead of an outline. The brand side of it needs
-nothing from you beyond the install settings above. The *money* side does.
-These arrive as **draft defaults you edit**, and they are the contributor's
-figures, not a recommendation:
+nothing from you beyond the install settings above. The *money* side does,
+and so does the **prose**: read it, not just the table below. The document
+assumes a US practice — a dental or medical one — and names specific
+vendors inside its obligations. It lists four named US internet carriers as
+the ones it covers, makes UniFi the firewall brand that decides whether you
+owe firewall logs at all, has you consent in advance to Microsoft Windows
+updates, names Microsoft Office as practice-critical software, and talks
+about practice management, imaging and credit-charge systems and `DDS`
+e-waste disposal throughout. If your clients are in another vertical, or
+your region has different carriers, those clauses are yours to rewrite.
+
+The commercial figures arrive as **draft defaults you edit**, and they are
+the contributor's figures, not a recommendation:
 
 | What | Default | Clause |
 |---|---|---|
@@ -172,7 +182,12 @@ figures, not a recommendation:
 | Facility temperature / humidity limits | 60-80 °F / 75% | C.3 |
 
 Each is a `{{token}}` in the body with its value stored on your version, so
-editing it once changes every place it appears. The notice periods, term
+editing it once changes every place it appears — **with one exception you
+have to handle yourself**: the late finance charge is two separate tokens,
+the monthly rate and the APR, because the clause states the same term twice
+("1.5% per month (18% APR)") and nothing here computes one from the other.
+Change one and change the other, or you will publish a sentence that
+contradicts itself. The notice periods, term
 lengths and dispute windows are prose; edit those in the draft the same way.
 And as below, with more force than usual for a document this long: have your
 own counsel read the whole thing before you publish it. It is an example,
