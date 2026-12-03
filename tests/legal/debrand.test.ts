@@ -478,6 +478,178 @@ test("every MSP token reaches both the page and the PDF under the deployer's ide
   }
 });
 
+// ── The per-starter install-token inventory, PINNED (SHA-5832) ──────────────
+//
+// WHY THIS EXISTS, given everything above. Every positive assertion so far
+// derives its expectation from the subject: each one asserts over
+// `mspTokensUsed(t.bodyMarkdown)`, so deleting a token from a body deletes
+// its own assertion along with it. Those arms can only ever confirm that the
+// tokens STILL PRESENT still render. They cannot notice a token that ought to
+// be there and is not — and a de-tokenized starter is precisely that.
+//
+// Measured on the pre-SHA-5832 file: replacing all four {{msp_email}} uses in
+// hipaa-baa and website-terms with a third-party literal passed the WHOLE
+// suite. `msa` escaped only because tests/legal/standardMsa.test.ts pins its
+// body by sha256 digest — a second, independent reason to keep that digest
+// arm, and exactly why the other two starters were exposed: no byte pin.
+//
+// Note also what a forbidden-string list cannot do here. De-tokenizing does
+// not introduce one of OUR values; it introduces somebody else's, which every
+// needle in FORBIDDEN is happy to allow. Only asserting that the TOKEN is
+// present catches it, which is what this section does.
+//
+// SO THE EXPECTATION IS DATA, HELD HERE. Changing a starter body's token use
+// now has to change this pin in the same commit, deliberately, which is the
+// whole point: a pin you can satisfy by editing the subject is not a pin.
+//
+// ADDING A FOURTH STARTER IS ONE ARRAY ENTRY. Both arms iterate
+// STARTER_TOKEN_PINS and look their starter up by slug; neither names a
+// starter in its own right. GH #42 adds a second `kind: "msa"` starter and
+// Sean's item E requires a further one to be "new module + one array entry +
+// tests" — so the cost of covering it here is one object literal below, with
+// no assertion to rewrite. The first test enforces that: ship a starter and
+// forget the entry and it reds.
+
+/** One starter's pinned use of the install-sourced tokens. */
+type StarterTokenPin = {
+  /** The starter this pins, by STARTER_TEMPLATES slug. */
+  slug: string;
+  /**
+   * Install-sourced token -> the EXACT number of uses in the body.
+   *
+   * Exact rather than "at least", so dropping the third {{msp_email}} out of
+   * website-terms reds as loudly as dropping all three. The cost is that
+   * adding a use is also a red; that is the deliberate-change requirement,
+   * not a false positive.
+   */
+  uses: Readonly<Record<string, number>>;
+};
+
+/**
+ * The frozen inventory. Keys are TOKEN_VALUES keys — the tokens an install
+ * fills from its own MspIdentity row, which is the set this whole file is
+ * about. {{venue}} is in it for the same reason as the msp_* ones: it comes
+ * from the deployer's row, not from a template default.
+ *
+ * Counted from the shipped bodies at the SHA-5802 merge commit and written
+ * down here; NOT computed from them at run time.
+ */
+const STARTER_TOKEN_PINS: readonly StarterTokenPin[] = [
+  {
+    slug: "msa",
+    uses: {
+      msp_legal_name: 2,
+      msp_address: 2,
+      msp_phone: 1,
+      msp_support_email: 1,
+      msp_support_hours: 1,
+      msp_legal_url: 4,
+      venue: 1,
+    },
+  },
+  {
+    slug: "hipaa-baa",
+    uses: {
+      msp_name: 1,
+      msp_legal_name: 1,
+      msp_address: 1,
+      msp_email: 1,
+    },
+  },
+  {
+    slug: "website-terms",
+    uses: {
+      msp_name: 2,
+      msp_legal_name: 2,
+      msp_address: 1,
+      msp_email: 3,
+      msp_website: 1,
+      venue: 2,
+    },
+  },
+];
+
+/**
+ * How many times `body` uses each install-sourced token.
+ *
+ * Same single-pass extraction as `mspTokensUsed`, for the same reason: no
+ * RegExp assembled from a variable. Tokens outside TOKEN_VALUES — the
+ * client, signer and numeric-default ones — are not this file's subject and
+ * are skipped, so a starter gaining a {{cure_period_days}} does not red here.
+ */
+function installTokenUseCounts(body: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const match of body.matchAll(TOKEN_IN_BODY)) {
+    const token = match[1].toLowerCase();
+    if (!(token in TOKEN_VALUES)) continue;
+    counts[token] = (counts[token] ?? 0) + 1;
+  }
+  return counts;
+}
+
+test("every shipped starter has an install-token pin, and every pin a starter", () => {
+  // Ordered, so this is 1:1 in both directions at once: a starter shipped
+  // without an entry reds, and an entry for a starter that has been removed
+  // reds too rather than sitting here asserting over nothing.
+  assert.deepEqual(
+    STARTER_TOKEN_PINS.map((pin) => pin.slug),
+    STARTER_TEMPLATES.map((t) => t.slug),
+    "a starter and its pin are added together — one entry in STARTER_TOKEN_PINS, nothing else",
+  );
+
+  // Vacuity guard. `uses: {}` would make both arms below pass on a starter
+  // that nothing brands, which is the failure this section exists to catch.
+  for (const pin of STARTER_TOKEN_PINS) {
+    assert.ok(
+      Object.keys(pin.uses).length > 0,
+      `${pin.slug}: an empty pin — a starter that uses no install token is unbranded`,
+    );
+  }
+});
+
+test("each starter uses exactly its pinned install tokens, exactly that many times", () => {
+  // ONE assertion over the WHOLE inventory rather than one per starter, so
+  // that a mutant touching two starters reports both. A per-starter loop
+  // throws on the first and the second is never measured, which is how a
+  // two-starter de-tokenizing reads as a one-starter problem.
+  const shipped = Object.fromEntries(
+    STARTER_TEMPLATES.map((t) => [t.slug, installTokenUseCounts(t.bodyMarkdown)]),
+  );
+  const pinned = Object.fromEntries(STARTER_TOKEN_PINS.map((pin) => [pin.slug, pin.uses]));
+
+  assert.deepEqual(
+    shipped,
+    pinned,
+    "the starters' install-sourced token uses are not what this file pins. " +
+      "If a use was replaced by a literal value, that is the de-branding defect " +
+      "SHA-5832 fences; if a body changed on purpose, update the pin in the same commit.",
+  );
+});
+
+test("every pinned install token puts the DEPLOYER's own value into the rendered starter", () => {
+  // The derived positive arms above, with the expectation pinned instead of
+  // read off the subject. This one reds on a starter that has lost a token
+  // entirely, where `mspTokensUsed` would simply stop asking about it.
+  //
+  // Collected and asserted once, for the same reason as the arm above.
+  const missing: string[] = [];
+  for (const pin of STARTER_TOKEN_PINS) {
+    const starter = STARTER_TEMPLATES.find((t) => t.slug === pin.slug);
+    assert.ok(starter, `${pin.slug}: pinned here but not shipped in STARTER_TEMPLATES`);
+    const rendered = renderStarter(starter.bodyMarkdown, starter.variables);
+    for (const token of Object.keys(pin.uses)) {
+      if (!rendered.includes(TOKEN_VALUES[token])) {
+        missing.push(`${pin.slug}: {{${token}}} -> "${TOKEN_VALUES[token]}"`);
+      }
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `pinned as used, but the deployer's value is not in the rendered text: ${missing.join("; ")}`,
+  );
+});
+
 // ── The {{msp_legal_url}} resolution order (GH #35 fixes it, and only it) ────
 
 test("msp_legal_url: stored field, else this deploy's /legal, else a labelled blank", () => {
