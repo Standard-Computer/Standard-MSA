@@ -704,7 +704,21 @@ test("the /sends/new form action refuses a SUPERSEDED version, and writes no sen
     email: "dana@reyesdental.test",
   });
 
-  assert.match(target, /ok=0/, `the form action did not refuse: ${message(target)}`);
+  // NOTHING WAS WRITTEN, asserted FIRST because it is the claim. A send row
+  // is a working signature URL whose acceptance would be a fresh agreement
+  // to a retired contract, so a refusal that still created one would be no
+  // refusal — and this is the assertion that reds when the guard is removed.
+  assert.equal(await prisma.send.count(), before);
+  assert.equal(await prisma.acceptanceRecord.count(), 0);
+
+  // Back to the FORM, not on to a send's page. The destination is the
+  // discriminating half, not `ok=0` on its own: no email provider is
+  // configured in this process, so a send that goes through ALSO redirects
+  // with ok=0 (delivery failed, link is on the page) — see the arm below.
+  const url = new URL(target, "https://msa.example.com");
+  assert.equal(url.pathname, "/sends/new");
+  assert.equal(url.searchParams.get("ok"), "0");
+
   // Both ends named, read off the rows rather than hard-coded, so the
   // assertion is "it names the document it refused and the one in force"
   // rather than "it contains two particular strings".
@@ -717,12 +731,6 @@ test("the /sends/new form action refuses a SUPERSEDED version, and writes no sen
     `the refusal does not name the agreement in force: ${message(target)}`,
   );
   assert.match(message(target), /superseded/);
-
-  // NOTHING WAS WRITTEN — the half that matters. A send row is a working
-  // signature URL whose acceptance would be a fresh agreement to a retired
-  // contract, so a refusal that still created one would be no refusal.
-  assert.equal(await prisma.send.count(), before);
-  assert.equal(await prisma.acceptanceRecord.count(), 0);
 });
 
 test("the /sends/new form action still sends the agreement IN FORCE — not blanket", async () => {
