@@ -76,6 +76,8 @@ let actions: typeof import("../../src/app/documents/actions");
 let templates: typeof import("../../src/lib/legal/templates");
 let publishRoute: typeof import("../../src/app/api/v1/documents/[slug]/versions/[version]/publish/route");
 let legalPdfRoute: typeof import("../../src/app/legal/[slug]/pdf/route");
+let sendsRoute: typeof import("../../src/app/api/v1/sends/route");
+let documentsRoute: typeof import("../../src/app/api/v1/documents/route");
 
 let apiKey = "";
 const BASE = "https://msa.example.com/api/v1";
@@ -132,6 +134,8 @@ before(async () => {
     "../../src/app/api/v1/documents/[slug]/versions/[version]/publish/route"
   );
   legalPdfRoute = await import("../../src/app/legal/[slug]/pdf/route");
+  sendsRoute = await import("../../src/app/api/v1/sends/route");
+  documentsRoute = await import("../../src/app/api/v1/documents/route");
 
   await prisma.mspIdentity.create({
     data: {
@@ -154,9 +158,15 @@ before(async () => {
 
 beforeEach(async () => {
   // Every test starts from "nothing imported", so no test depends on another
-  // one's leftovers or on file order.
+  // one's leftovers or on file order. Sends first: a send references a
+  // document version, so the version delete below would hit the FK and
+  // silently leave the previous test's documents in place.
+  await prisma.acceptanceRecord.deleteMany();
+  await prisma.sendEvent.deleteMany();
+  await prisma.send.deleteMany();
   await prisma.legalDocumentVersion.deleteMany();
   await prisma.legalDocument.deleteMany();
+  await prisma.apiIdempotencyKey.deleteMany();
 });
 
 after(async () => {
@@ -521,6 +531,197 @@ test("publishing a new version of a RETIRED agreement puts it back in force, alo
   assert.equal(back?.retiredAt, null, "the re-published agreement is still flagged superseded");
   const nowRetired = await prisma.legalDocument.findUnique({ where: { slug: second.slug } });
   assert.ok(nowRetired?.retiredAt, "the other MSA was not retired in turn");
+});
+
+// ── The THIRD door: a superseded agreement is readable, not sendable ────────
+//
+// Retiring exists so a client gets one answer to "what did I agree to". A
+// send is a live signature URL, so creating one against a superseded
+// agreement is worse than showing two current ones: it produces a NEW
+// acceptance of a contract the install has already replaced. The picker and
+// the no-slug default read publishedDocuments() and so exclude retired for
+// free; the named-slug path reads publishedDocument(), which returns a
+// retired document ON PURPOSE, and is the one that has to refuse.
+
+/** The whole in-force MSA setup these tests share: MSA published, then superseded by Coastal. */
+async function supersededThenInForce(): Promise<{
+  retired: { slug: string; versionId: number };
+  inForce: { slug: string; versionId: number };
+}> {
+  const retired = await importStarter(MSA);
+  await post(actions.publishDraftAction, {
+    slug: retired.slug,
+    versionId: String(retired.versionId),
+  });
+  const inForce = await importStarter(COASTAL);
+  await post(actions.publishDraftAction, {
+    slug: inForce.slug,
+    versionId: String(inForce.versionId),
+    retirePrevious: "1",
+  });
+  return { retired, inForce };
+}
+
+test("POST /sends refuses a SUPERSEDED agreement with 409, and writes no send", async () => {
+  const { retired, inForce } = await supersededThenInForce();
+  const before = await prisma.send.count();
+
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", {
+      email: "dana@reyesdental.test",
+      documentSlug: retired.slug,
+      deliver: false,
+    }),
+  );
+
+  // 409 and not 404, matching the publish route: the slug is real and
+  // /legal/{slug} still answers, so "no such document" would be a lie an
+  // integration could not act on.
+  assert.equal(res.status, 409);
+  const body = await res.json();
+  assert.equal(body.error.code, "conflict");
+  assert.match(body.error.message, /superseded/);
+  // It names both ends — what was refused and what to send instead.
+  assert.match(body.error.message, /Managed Services Agreement/);
+  assert.match(body.error.message, /Master Service Agreement/);
+  assert.deepEqual(
+    body.error.details.map((d: { path: string }) => d.path),
+    ["documentSlug"],
+  );
+  assert.ok(
+    body.error.details[0].message.includes(inForce.slug),
+    `the refusal does not name the slug to use instead: ${body.error.details[0].message}`,
+  );
+
+  // NOTHING WAS WRITTEN. This is the half a refusal can quietly get wrong,
+  // and the half that matters: a send row is a working signature URL whose
+  // acceptance would be a fresh agreement to a retired contract.
+  assert.equal(await prisma.send.count(), before);
+  assert.equal(await prisma.acceptanceRecord.count(), 0);
+});
+
+test("POST /sends still sends the MSA IN FORCE by slug — the refusal is not blanket", async () => {
+  // The executing arm for the test above. A guard that refused every slug
+  // would pass that one while breaking the core call.
+  const { inForce } = await supersededThenInForce();
+
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", {
+      email: "dana@reyesdental.test",
+      documentSlug: inForce.slug,
+      deliver: false,
+    }),
+  );
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.document.slug, inForce.slug);
+  assert.equal(body.document.version, 1);
+  assert.ok(body.documentUrl.includes("https://msa.example.com/msa/"));
+  assert.equal(await prisma.send.count(), 1);
+});
+
+test("POST /sends with no slug defaults on KIND, so a de-branded MSA slug still wins", async () => {
+  // The hard-coded `slug === "msa"` default made the answer depend on WHICH
+  // MSA starter the operator imported. Coastal publishes at
+  // `master-service-agreement`, so an install on it that also published the
+  // BAA got 422 "Several documents are published" where the same install on
+  // the default starter succeeded.
+  const msa = await importStarter(COASTAL);
+  await post(actions.publishDraftAction, { slug: msa.slug, versionId: String(msa.versionId) });
+  const baa = await importStarter("hipaa-baa");
+  await post(actions.publishDraftAction, { slug: baa.slug, versionId: String(baa.versionId) });
+
+  // Two published documents, so the "only published document" fallback is
+  // gone and the default has to identify the MSA by itself.
+  assert.equal((await documents.publishedDocuments()).length, 2);
+  assert.notEqual(msa.slug, "msa");
+
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", { email: "dana@reyesdental.test", deliver: false }),
+  );
+  const body = await res.json();
+  assert.equal(res.status, 201, `the no-slug default failed: ${JSON.stringify(body)}`);
+  assert.equal(body.document.slug, msa.slug);
+});
+
+test("POST /sends with no slug is unchanged on the default starter's `msa` slug", async () => {
+  // The regression arm for the kind match: the common install must behave
+  // exactly as it did before, BAA published alongside and all.
+  const msa = await importStarter(MSA);
+  await post(actions.publishDraftAction, { slug: msa.slug, versionId: String(msa.versionId) });
+  const baa = await importStarter("hipaa-baa");
+  await post(actions.publishDraftAction, { slug: baa.slug, versionId: String(baa.versionId) });
+
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", { email: "dana@reyesdental.test", deliver: false }),
+  );
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).document.slug, "msa");
+});
+
+test("POST /sends with no slug ignores a SUPERSEDED MSA rather than defaulting to it", async () => {
+  // publishedDocuments() excludes retired, so the default picks the live
+  // one. Asserted rather than assumed, because this is the path a caller
+  // that never names a slug takes — the overwhelmingly common one.
+  const { retired, inForce } = await supersededThenInForce();
+
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", { email: "dana@reyesdental.test", deliver: false }),
+  );
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.document.slug, inForce.slug);
+  assert.notEqual(body.document.slug, retired.slug);
+});
+
+// ── What the API can OBSERVE about retirement ───────────────────────────────
+
+test("GET /documents reports retiredAt, so a caller can tell which MSA is in force", async () => {
+  const { retired, inForce } = await supersededThenInForce();
+
+  const res = await documentsRoute.GET(request("GET", "/documents"));
+  assert.equal(res.status, 200);
+  const { documents: rows } = (await res.json()) as {
+    documents: { slug: string; kind: string; currentVersion: number | null; retiredAt: string | null }[];
+  };
+  const bySlug = new Map(rows.map((d) => [d.slug, d]));
+
+  // BOTH are listed: this endpoint is the operator's full inventory, not an
+  // in-force list, and it lists drafts too.
+  assert.deepEqual([...bySlug.keys()].sort(), [inForce.slug, retired.slug].sort());
+  // Both have a published currentVersion — which is exactly why a field is
+  // needed. Without one, these two objects are indistinguishable.
+  assert.equal(bySlug.get(retired.slug)?.currentVersion, 1);
+  assert.equal(bySlug.get(inForce.slug)?.currentVersion, 1);
+
+  // retiredAt is what tells them apart, and it is the column, not a guess.
+  assert.equal(bySlug.get(inForce.slug)?.retiredAt, null);
+  const row = await prisma.legalDocument.findUnique({ where: { slug: retired.slug } });
+  assert.ok(row?.retiredAt);
+  assert.equal(bySlug.get(retired.slug)?.retiredAt, row.retiredAt.toISOString());
+
+  // The filter docs/API.md tells an integration to use yields exactly one.
+  assert.deepEqual(
+    rows.filter((d) => d.kind === "msa" && d.retiredAt === null).map((d) => d.slug),
+    [inForce.slug],
+  );
+});
+
+test("a document object's wire keys are exactly these — retiredAt cannot drop out silently", async () => {
+  // An absence-only assertion elsewhere would pass if the field vanished.
+  const only = await importStarter(MSA);
+  await post(actions.publishDraftAction, { slug: only.slug, versionId: String(only.versionId) });
+
+  const res = await documentsRoute.GET(request("GET", "/documents"));
+  const { documents: rows } = (await res.json()) as { documents: Record<string, unknown>[] };
+  assert.equal(rows.length, 1);
+  assert.deepEqual(Object.keys(rows[0]).sort(), [
+    "currentVersion",
+    "kind",
+    "retiredAt",
+    "slug",
+    "title",
+  ]);
 });
 
 // ── The starter set itself ──────────────────────────────────────────────────

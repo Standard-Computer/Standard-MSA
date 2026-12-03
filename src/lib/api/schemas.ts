@@ -181,6 +181,7 @@ export const DocumentSchema = z.object({
   title: z.string(),
   kind: z.string(),
   currentVersion: z.int().nullable().describe("Highest published version, or null while all versions are drafts."),
+  retiredAt: z.iso.datetime().nullable().describe("When this document was SUPERSEDED by another of the same kind, or null when it is in force. A superseded agreement keeps its published URL and its citable publicId, but drops out of /legal, the embed and the send picker, and POST /sends refuses it."),
 });
 
 export const WebhookSchema = z.object({

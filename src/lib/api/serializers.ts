@@ -135,8 +135,25 @@ export type DocumentRow = {
   slug: string;
   title: string;
   kind: string;
+  retiredAt: Date | null;
 };
 
+/**
+ * One document for the wire.
+ *
+ * `retiredAt` is the one field that distinguishes a SUPERSEDED agreement from
+ * the one in force (SHA-5853 / GH #42). `GET /documents` is the operator's
+ * full inventory, so after a second MSA is published a caller sees two
+ * `msa`-kind documents that both have a published `currentVersion`; without
+ * this field nothing on the wire says which one an install stands behind, and
+ * a caller that got the publish 409 could not afterwards verify the outcome
+ * it was told about. Add-only, so it breaks no existing caller.
+ *
+ * The TIMESTAMP and not a derived `retired` boolean beside it: the domain
+ * layer makes the same choice for the same reason (see the note at the top of
+ * src/lib/legal/documents.ts). One field cannot disagree with itself, and
+ * `retiredAt !== null` is the boolean for a caller that only wants that.
+ */
 export function serializeDocument(
   doc: DocumentRow,
   currentVersion: number | null,
@@ -147,6 +164,7 @@ export function serializeDocument(
     title: doc.title,
     kind: doc.kind,
     currentVersion,
+    retiredAt: doc.retiredAt?.toISOString() ?? null,
     ...(versions ? { versions: versions.map(serializeDocumentVersion) } : {}),
   };
 }

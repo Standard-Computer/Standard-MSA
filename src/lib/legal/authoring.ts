@@ -338,6 +338,9 @@ export async function publishWithExclusivity(
         })
       : null;
     const published = await publishVersionRow(tx, doc, version);
+    // Unconditional on purpose, not an oversight: clearing a retiredAt that
+    // is already null is a no-op, and branching on it would only add a read
+    // to decide between two identical outcomes.
     await tx.legalDocument.update({ where: { id: doc.id }, data: { retiredAt: null } });
     return { ok: true as const, version: published, retired };
   });

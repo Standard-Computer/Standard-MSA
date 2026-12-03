@@ -63,9 +63,14 @@ export async function publishedDocuments(): Promise<PublishedDocument[]> {
 /**
  * One published document by slug, or null (drafts stay invisible).
  *
- * INCLUDES a retired document, flagged `retired` — its URL has been
- * published, so it keeps answering. Its own read rather than a filter over
- * publishedDocuments(), which is the in-force list.
+ * INCLUDES a retired document — its URL has been published, so it keeps
+ * answering. Its own read rather than a filter over publishedDocuments(),
+ * which is the in-force list. Whether what came back is superseded is read
+ * off `doc.retiredAt`, per the note above; there is no second flag.
+ *
+ * So a caller that needs the document IN FORCE, not merely the document at
+ * this URL, has to check `retiredAt` itself. `POST /api/v1/sends` is the one
+ * that does: a superseded agreement is readable but not sendable.
  */
 export async function publishedDocument(slug: string): Promise<PublishedDocument | null> {
   const doc = await prisma.legalDocument.findUnique({
