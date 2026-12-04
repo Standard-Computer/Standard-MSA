@@ -51,7 +51,7 @@ import {
 // Its own screen, server component, server actions, `?ok=&msg=` for feedback,
 // no client state machine — the house pattern for a settings-ish screen
 // reached from the list. /sends/page.tsx already carries two list subjects in
-// 1174 lines and a settings form is a third concern.
+// well over a thousand lines, and a settings form is a third concern.
 //
 // ── The editor holds NO client state, and that is the design ───────────────
 //

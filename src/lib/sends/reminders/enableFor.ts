@@ -145,12 +145,12 @@ export type ReminderToggleOutcome = {
  * Resolve a selection into "these will change, these are skipped and why" —
  * what the confirm screen shows, server-computed.
  *
- * ONE query for the whole set, not one per row: the `sent` and `declined`
- * events are read in a single go and matched back by id. Narrowed to those two
- * types because they are the only ones the rules ask about — a selection can
- * span every page of a filter, and loading each row's whole trail to answer
- * two booleans would make the confirm screen cost more memory the more rows
- * the operator selected.
+ * TWO queries for the whole set, not two per row: the `sent`/`declined` events
+ * and the current `reminderEnabledAt` values are each read in one go and
+ * matched back by id. The events are narrowed to those two TYPES because they
+ * are the only ones the rules ask about — a selection can span every page of a
+ * filter, and loading each row's whole trail to answer two booleans would make
+ * the confirm screen cost more memory the more rows the operator selected.
  *
  * For `disable`, EVERY selected row is eligible and `skip` is always null. The
  * eligibility rules are about whether a reminder would make sense; "stop

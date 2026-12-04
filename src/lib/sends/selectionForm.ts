@@ -159,10 +159,11 @@ export const REMINDERS_ENABLE_PATH = "/sends/reminders/enable";
  * The Reminder schedule panel (SHA-5999 / GH #52 §4).
  *
  * #52 asks for a panel reached from `/sends`, and it is its OWN SCREEN rather
- * than a section of that page for the reason the card gives: /sends/page.tsx
- * is 1174 lines carrying two list subjects already, and a settings form is a
- * third concern. `/sends/notices` is the precedent — a settings-ish screen
- * reached from the list, server component plus server action, no client state.
+ * than a section of that page for the reason the card gives: that page already
+ * carries two list subjects in well over a thousand lines, and a settings form
+ * is a third concern. `/sends/notices` is the precedent — a settings-ish
+ * screen reached from the list, server component plus server action, no client
+ * state.
  */
 export const REMINDERS_PANEL_PATH = "/sends/reminders";
 

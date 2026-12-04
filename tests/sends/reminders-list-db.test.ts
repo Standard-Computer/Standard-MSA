@@ -299,6 +299,55 @@ test("a ledger row spends its rung, so the loader moves to the next one", async 
   );
 });
 
+test("a SKIPPED or PENDING ledger row spends its rung too, not only a `sent` one", async () => {
+  // `nextUnspent` claims that a row of ANY status spends its rung, and the
+  // test above only proves it for `sent` — so the claim about the LOADER's
+  // query is what needs measuring here: `reminderLedgerForSends` selects
+  // `stepId` with no `status` filter, and narrowing it to `sent` is the
+  // obvious "optimisation" that would promise an operator a reminder for a
+  // rung the sweep has already resolved.
+  const [day3, day7] = await schedule(3, 7);
+  await policyMod.updateReminderPolicy({ enabled: true });
+  const id = await sentSend("dana@example.test", new Date("2026-12-03T08:00:00Z"), {
+    remindersOn: true,
+  });
+
+  // `skipped` — the sweep decided day 3 would not go out, and recorded why.
+  await prisma.sendReminder.create({
+    data: {
+      sendId: id,
+      stepId: day3,
+      dueAt: new Date("2026-12-06T08:00:00Z"),
+      status: "skipped",
+      reason: "missed",
+      createdAt: new Date("2026-12-06T08:05:00Z"),
+    },
+  });
+  assert.equal(
+    (await rowAt(new Date("2026-12-07T10:00:00Z"))).label,
+    "Reminders on, next: day 7 (Dec 10)",
+    "a skipped rung is resolved, so the next one is day 7",
+  );
+
+  // `pending` — a claim a tick took and has not finalised. Also spent: it is
+  // the row the unique index uses to stop a second email for that step.
+  await prisma.sendReminder.create({
+    data: {
+      sendId: id,
+      stepId: day7,
+      dueAt: new Date("2026-12-10T08:00:00Z"),
+      status: "pending",
+      createdAt: new Date("2026-12-10T08:00:30Z"),
+    },
+  });
+  assert.equal(
+    (await rowAt(new Date("2026-12-11T10:00:00Z"))).label,
+    "Reminders on",
+    "every rung is now accounted for",
+  );
+  assert.match((await rowAt(new Date("2026-12-11T10:00:00Z"))).title, /already been resolved/);
+});
+
 test("the loader re-derives superseded on every call, never caching it", async () => {
   await schedule(3);
   await policyMod.updateReminderPolicy({ enabled: true });
