@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
+  REMINDED_LABEL,
   SEND_EVENT_TYPES,
   SEND_STATUSES,
   advanceStatus,
@@ -15,6 +16,8 @@ import {
   funnelFor,
   isSendEventType,
   readSeconds,
+  reminderCountFor,
+  remindedSendCount,
   rollUpStatus,
   statusForEvent,
   statusRank,
@@ -113,6 +116,73 @@ test("reminder_sent is NOT a funnel rung and does not inflate the Sent count", (
   assert.equal(funnel.sent, 1, "two reminders on one send are not two sends, and not a send");
   assert.equal(funnel.delivered, 1);
   assert.equal(funnel.accepted, 0);
+});
+
+// The other half of #52's sentence, and the IOU the test above wrote: "counts
+// in the funnel as a SEPARATE 'Reminded' figure, not as `Sent`". The assertion
+// above is the negative half and it passes whether or not the figure exists,
+// so on its own it let an absent feature read as a satisfied requirement.
+// These are the positive half.
+test("remindedSendCount is the separate Reminded figure, counted per SEND", () => {
+  assert.equal(
+    remindedSendCount([
+      { events: trail("created", "sent", "reminder_sent", "reminder_sent", "delivered") },
+      { events: trail("created", "sent", "reminder_sent") },
+      { events: trail("created", "sent", "delivered", "accepted") },
+    ]),
+    2,
+    "two of the three sends were nagged; the third never was",
+  );
+  // Each send at most once, which is the rule the rungs use. Were this a
+  // tally of emails it could exceed the page size and read as a bug.
+  assert.equal(
+    remindedSendCount([
+      { events: trail("created", "sent", ...Array(5).fill("reminder_sent")) },
+    ]),
+    1,
+    "five reminders to one recipient are one reminded send",
+  );
+  assert.equal(remindedSendCount([]), 0);
+  assert.equal(
+    remindedSendCount([{ events: trail("created", "sent") }]),
+    0,
+    "a send nobody chased must read 0, not blank",
+  );
+});
+
+test("reminderCountFor counts the reminders on ONE send, for its own screen", () => {
+  // The per-send screen shows the count rather than yes/no: a stage either
+  // happened or did not, but "how many times have we chased this person" is
+  // the question asked before chasing them again.
+  assert.equal(reminderCountFor({ events: trail("created", "sent") }), 0);
+  assert.equal(reminderCountFor({ events: trail("created", "sent", "reminder_sent") }), 1);
+  assert.equal(
+    reminderCountFor({
+      events: trail("created", "sent", "reminder_sent", "delivered", "reminder_sent"),
+    }),
+    2,
+    "reminders are counted wherever they sit in the trail",
+  );
+  // `reminder_stopped` is the recipient asking for fewer emails. It is not a
+  // reminder we sent, and must not be counted as one.
+  assert.equal(
+    reminderCountFor({ events: trail("created", "sent", "reminder_sent", "reminder_stopped") }),
+    1,
+    "reminder_stopped is not a reminder sent",
+  );
+});
+
+test("the Reminded figure is independent of every funnel rung", () => {
+  // The guard against the two ways this could regress into the funnel: a
+  // reminder must not add to any rung, and a rung must not add to Reminded.
+  const nagged = [{ events: trail("created", "sent", "reminder_sent") }];
+  const funnel = funnelFor(nagged);
+  for (const stage of FUNNEL_STAGES) {
+    if (stage === "sent") continue;
+    assert.equal(funnel[stage], 0, `reminder_sent leaked into the ${stage} rung`);
+  }
+  assert.equal(remindedSendCount([{ events: trail("created", "sent", "delivered") }]), 0);
+  assert.equal(REMINDED_LABEL, "Reminded");
 });
 
 test("the SendEvent vocabulary matches prisma/schema.prisma's documented comment", () => {

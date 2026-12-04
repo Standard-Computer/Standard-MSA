@@ -36,7 +36,7 @@
 // project the first time they appear on a page.
 
 import { prisma } from "@/lib/db";
-import { funnelFor, type Funnel } from "./lifecycle";
+import { funnelFor, remindedSendCount, type Funnel } from "./lifecycle";
 import { SEND_EMAIL_KIND } from "./constants";
 import { deliveryStateFor, FAILED_OUTBOUND_STATUSES, type DeliveryDisplay, type OutboundSummary } from "./deliveryState";
 import {
@@ -204,6 +204,13 @@ export type SendListResult = {
   counts: Record<SendFilterKey, number>;
   /** Stage counts for THE VISIBLE PAGE. The screen says so next to them. */
   pageFunnel: Funnel;
+  /**
+   * #52's separate "Reminded" figure: sends on the VISIBLE PAGE that have
+   * been nagged at least once. Same page scope as `pageFunnel` so the two
+   * can be read side by side, and deliberately NOT one of its rungs — see
+   * the Reminded block in ./lifecycle.ts.
+   */
+  pageReminded: number;
 };
 
 /**
@@ -298,6 +305,7 @@ export async function loadSendList(
     pageCount,
     counts,
     pageFunnel: funnelFor(sends),
+    pageReminded: remindedSendCount(sends),
   };
 }
 

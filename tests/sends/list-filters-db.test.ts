@@ -891,6 +891,58 @@ test("the screen renders a mangled query instead of erroring on it", async () =>
   assert.match(page.text, /Stages reached/);
 });
 
+test("the page summary carries #52's separate Reminded figure, page-scoped", async () => {
+  // The rendered LABEL is deliberately not asserted here: walkTree does not
+  // invoke function components (see its comment), so `Reminded` sits inside
+  // <FunnelRow> where no page.text assertion can reach it — exactly as every
+  // FUNNEL_LABEL rung already does. What IS assertable, and is the half that
+  // could silently go wrong, is the number the screen is handed.
+  await seedEveryState();
+  const nagged = await seed({
+    email: "nagged@example.test",
+    events: ["sent", "reminder_sent", "reminder_sent"],
+  });
+  const naggedOnce = await seed({
+    email: "nagged-once@example.test",
+    events: ["sent", "reminder_sent"],
+  });
+
+  const all = await list.loadSendList(filters.EMPTY_SEND_LIST_QUERY);
+  // Two sends were chased, not three emails' worth: the figure counts sends,
+  // so it stays comparable with the Sent rung beside it.
+  assert.equal(all.pageReminded, 2, "both nagged sends must count, each once");
+  assert.ok(
+    all.pageReminded < all.pageFunnel.sent,
+    "a reminder must never inflate Sent; the nagged sends were sent too",
+  );
+
+  // Page-scoped like pageFunnel, and the screen says "on this page" next to
+  // it. A figure computed over the whole table under that wording would lie.
+  const narrow = await list.loadSendList({
+    ...filters.EMPTY_SEND_LIST_QUERY,
+    search: "nagged-once@example.test",
+  });
+  assert.equal(narrow.rows.length, 1);
+  assert.equal(narrow.rows[0].send.id, naggedOnce);
+  assert.equal(narrow.pageReminded, 1);
+
+  const none = await list.loadSendList({
+    ...filters.EMPTY_SEND_LIST_QUERY,
+    search: "untouched@example.test",
+  });
+  assert.equal(none.rows.length, 1);
+  assert.equal(none.pageReminded, 0, "a page with no reminders reads 0");
+
+  // And the ledger/indicator half is untouched by it: being reminded is not
+  // the same as having reminders turned ON, which is the chip's question.
+  assert.equal(
+    (await list.loadSendList({ ...filters.EMPTY_SEND_LIST_QUERY, filters: ["remindersOn"] }))
+      .rows.some((r) => r.send.id === nagged),
+    false,
+    "nobody turned reminders on for the nagged fixture; the two reads are distinct",
+  );
+});
+
 test("the screen's chips, counts and pager are links an operator can share", async () => {
   await seedEveryState();
   const page = await render({ notSigned: "true" });

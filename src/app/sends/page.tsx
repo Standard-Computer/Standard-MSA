@@ -5,6 +5,7 @@ import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
   FUNNEL_LABEL,
+  REMINDED_LABEL,
   firstEventTimes,
   outcomeEntries,
   readSeconds,
@@ -146,9 +147,19 @@ export const dynamic = "force-dynamic";
  */
 const STICKY_CELL = "sticky left-0 z-10 bg-white shadow-[1px_0_0_0_#e2e8f0]";
 
-function FunnelRow({ funnel }: { funnel: Funnel }) {
+/**
+ * The rungs, plus #52's separate Reminded figure.
+ *
+ * Reminded is rendered after the loop and divided off from it, not added to
+ * FUNNEL_STAGES: every rung above it is a stage the RECIPIENT reached, which
+ * is what the heading promises, and a reminder is something the operator's
+ * own scheduler did. Kept in the same `dl` so it is legible as part of the
+ * same summary, and given the count's own wording so nobody reads it as a
+ * ninth rung of the journey.
+ */
+function FunnelRow({ funnel, reminded }: { funnel: Funnel; reminded: number }) {
   return (
-    <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+    <dl className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
       {FUNNEL_STAGES.map((stage) => (
         <div key={stage} className="flex gap-1">
           <dt className="text-slate-500">{FUNNEL_LABEL[stage]}</dt>
@@ -157,6 +168,15 @@ function FunnelRow({ funnel }: { funnel: Funnel }) {
           </dd>
         </div>
       ))}
+      <div
+        className="flex gap-1 border-l border-slate-200 pl-5"
+        title="Sends on this page that have had at least one reminder. Counted separately from the stages above: a reminder is something this install sent, not a step the recipient took, so it is never part of Sent."
+      >
+        <dt className="text-slate-500">{REMINDED_LABEL}</dt>
+        <dd className={reminded > 0 ? "font-medium text-slate-900" : "text-slate-400"}>
+          {reminded}
+        </dd>
+      </div>
     </dl>
   );
 }
@@ -331,6 +351,7 @@ export default async function SendsPage({
   const rows = list?.rows ?? [];
   const counts = list?.counts ?? null;
   const pageFunnel = list?.pageFunnel ?? null;
+  const pageReminded = list?.pageReminded ?? 0;
 
   return (
     // max-w-7xl, wider than the other operator screens: this table carries a
@@ -692,7 +713,7 @@ export default async function SendsPage({
               {firstOnPage}–{lastOnPage} of {total})
             </span>
           </h2>
-          <FunnelRow funnel={pageFunnel} />
+          <FunnelRow funnel={pageFunnel} reminded={pageReminded} />
 
           {/* ── Selection ──────────────────────────────────────────────────
               A plain GET form of real checkboxes. The two modes #50 asks for

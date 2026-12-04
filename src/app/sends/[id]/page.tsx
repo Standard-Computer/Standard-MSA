@@ -7,8 +7,10 @@ import { firstDeclineOf } from "@/lib/sends/evidence";
 import {
   FUNNEL_LABEL,
   FUNNEL_STAGES,
+  REMINDED_LABEL,
   funnelFor,
   readSeconds,
+  reminderCountFor,
   sendStatusLabel,
   summarizeEventMeta,
 } from "@/lib/sends/lifecycle";
@@ -63,6 +65,7 @@ export default async function SendDetailPage({
     send.token,
   );
   const funnel = funnelFor([send]);
+  const reminderCount = reminderCountFor(send);
   const seconds = readSeconds(send.events);
   const viewPings = send.events.filter((e) => e.type === COLLAPSED);
   const trail = send.events.filter((e) => e.type !== COLLAPSED);
@@ -123,6 +126,21 @@ export default async function SendDetailPage({
               </dd>
             </div>
           ))}
+          {/* #52's separate Reminded figure. The rungs beside it are yes/no
+              because a recipient either reached a stage or did not; a nag can
+              happen repeatedly, so this one is the COUNT — "how many times
+              have we chased this person", which is the question an operator
+              asks before chasing them again. Never a rung: see the Reminded
+              block in @/lib/sends/lifecycle. */}
+          <div
+            className="flex gap-1.5 border-l border-slate-200 pl-6"
+            title="How many reminders this install has sent for this agreement. Counted apart from the stages: a reminder is not a step the recipient took, and never counts as Sent. Each one is listed in the trail below."
+          >
+            <dt className="text-slate-500">{REMINDED_LABEL}</dt>
+            <dd className={reminderCount > 0 ? "font-medium text-green-700" : "text-slate-400"}>
+              {reminderCount}
+            </dd>
+          </div>
         </dl>
         <p className="mt-2 text-sm text-slate-600">
           Read time {seconds}s across {viewPings.length} ping
