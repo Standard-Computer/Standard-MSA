@@ -30,8 +30,20 @@ export const SELECT_ALL_MATCHING_PARAM = "all";
  */
 export const SELECT_PAGE_MARKER = "data-select-page";
 
-/** Where the selection form submits: the one action this card ships. */
+/** Where the send list's selection form submits: the one action it ships. */
 export const COPY_EMAILS_PATH = "/sends/emails";
+
+/**
+ * Where the "No send yet" list's selection form submits (SHA-5933 / GH #50 §6).
+ *
+ * Its own path rather than a `subject=` parameter on the one above, because
+ * the two selections are over DIFFERENT TABLES: `id=7` means send 7 on one
+ * and recipient 7 on the other, and one screen reading both would have to
+ * decide which from a parameter it is also parsing the ids out of. Two paths,
+ * two resolvers (`resolveSendSelection` / `resolveNoSendSelection`), no
+ * ambiguity about what an id is.
+ */
+export const COPY_NO_SEND_EMAILS_PATH = "/sends/contacts/emails";
 
 /**
  * How many addresses "Copy emails" will resolve in one go.

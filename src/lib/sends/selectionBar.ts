@@ -20,6 +20,34 @@
 // "3 selected" over a Send now button (GH #51) would be a count of the wrong
 // set, which is the one thing this screen must never say.
 
+/**
+ * The words one list subject's rows are called, so the bar reads as a
+ * sentence about what is actually selected.
+ *
+ * REQUIRED at every call site, with no default, for the reason `createSend`'s
+ * `origin` has none (src/lib/sends/sends.ts): /sends now lists two subjects,
+ * and a defaulted noun is how the second one silently announces "214 sends
+ * matching this filter are selected" over a page of contacts.
+ */
+export type SelectionSubjectWords = {
+  /** Singular, used after a number and pluralised with a bare "s". */
+  singular: string;
+  /** What narrows the wider set, in the operator's words. */
+  scope: string;
+};
+
+/** The send list's words. */
+export const SEND_SELECTION_WORDS: SelectionSubjectWords = {
+  singular: "send",
+  scope: "this filter",
+};
+
+/** The "No send yet" list's words — a search, because it carries no chips. */
+export const NO_SEND_SELECTION_WORDS: SelectionSubjectWords = {
+  singular: "contact",
+  scope: "this search",
+};
+
 export type SelectionBarReading = {
   /** The leading sentence. */
   headline: string;
@@ -42,6 +70,7 @@ export function describeSelection({
   allMatching,
   pageSize,
   total,
+  words,
 }: {
   /** Row checkboxes currently ticked on this page. */
   ticked: number;
@@ -51,12 +80,14 @@ export function describeSelection({
   pageSize: number;
   /** Rows matching the whole filter, across every page. */
   total: number;
+  /** Which subject's rows these are. No default — see the type. */
+  words: SelectionSubjectWords;
 }): SelectionBarReading {
   // Checked FIRST, before the row count is even looked at, in the same order
   // the parser resolves the two modes: all-that-match wins.
   if (allMatching) {
     return {
-      headline: `All ${total} sends matching this filter are selected`,
+      headline: `All ${total} ${words.singular}s matching ${words.scope} are selected`,
       // The clause that makes the both-ticked case unambiguous. Without it
       // the operator is left to guess whether their ticks narrowed the set.
       detail:
@@ -83,7 +114,8 @@ export function describeSelection({
     // first paint; this sentence is the half that needs live state.
     detail:
       ticked === pageSize && total > pageSize
-        ? ` · that is every send on this page, and ${total} match this filter — the box below takes all of them`
+        ? ` · that is every ${words.singular} on this page, and ${total} match ${words.scope}` +
+          " — the box below takes all of them"
         : "",
     emphasised: true,
   };
