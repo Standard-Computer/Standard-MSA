@@ -381,28 +381,119 @@ test("agreement body copy uses --legal-fg, never a muted tier", () => {
 //
 // So the tests below resolve the stylesheet THE WAY A BROWSER WOULD for a
 // visitor whose `prefers-color-scheme` is dark, and they take the palette
-// from each page's own source rather than from this file's hopes. A new page
-// that injects the auto form fails them: the GH #19 precedent is that the
-// defence has to catch the next page somebody writes, not only today's four.
+// from each page's own source rather than from this file's hopes.
+//
+// The GH #19 precedent is that the defence has to catch the next page
+// somebody writes, so the scan below resolves the local BINDING instead of
+// matching the callee's spelling. Measured, by the fixture test that follows
+// it, these shapes are scanned:
+//
+//   * a bare `embedCss(...)` call, whatever it was imported from — which is
+//     also what keeps the frame's own call inside the declaring module, where
+//     there is no import declaration to resolve;
+//   * any local name a named import of `lib/legal/embedDocument` binds to
+//     `embedCss`, so `import { embedCss as legalCss }` -> `legalCss(...)`
+//     lands;
+//   * `<ns>.embedCss(...)` for an `import * as ns` of that same module.
+//
+// Which module an import came from is decided by RESOLVING the specifier, so
+// `@/lib/legal/embedDocument` and a relative path to the same file are the
+// same import under either binding form.
+//
+// What it does not follow is a callee whose name is neither of those — an
+// aliased re-export through a shim, or the function stashed in a variable
+// before being called. Those ship unscanned, and the last two fixture rows
+// pin that boundary so it cannot widen without somebody editing them. The
+// bare-name rule separately over-matches an unrelated `embedCss` from some
+// other module: that is the safe direction, a false red somebody has to look
+// at rather than a silent pass.
 // ──────────────────────────────────────────────────────────────────────
 
-/** Every CALL to `embedCss` in src, with its arguments.
+/** This repo's own copy of the module under scan, repo-relative and
+ *  extensionless — what an import specifier has to resolve to in order to be
+ *  the `embedCss` these tests are about. */
+const EMBED_MODULE = "src/lib/legal/embedDocument";
+
+/** An import specifier as a repo-relative path, resolved the way the
+ *  tsconfig paths do: `@/x` is `src/x`, and a relative specifier hangs off
+ *  the importing file. A bare package name is nothing in this repo.
+ *
+ *  `fromRel` is `/`-separated, the same contract `WHITE_BODY_PAGES` below
+ *  already relies on. Specifiers carry no file extension to strip: none in
+ *  src or tests does, and `allowImportingTsExtensions` is off, so a `.ts`
+ *  specifier would not compile in the first place. */
+function resolveSpecifier(fromRel: string, specifier: string): string | null {
+  if (specifier.startsWith("@/")) return path.posix.join("src", specifier.slice(2));
+  if (specifier.startsWith(".")) {
+    return path.posix.join(path.posix.dirname(fromRel), specifier);
+  }
+  return null;
+}
+
+/** Is this callee one of the bindings that reach `embedCss`?
+ *
+ *  `locals` are the identifiers bound to it by a named import (plus the bare
+ *  name itself); `namespaces` are the `import * as ns` names of its module. */
+function isEmbedCssCallee(
+  callee: ts.Expression,
+  locals: Set<string>,
+  namespaces: Set<string>,
+): boolean {
+  if (ts.isIdentifier(callee)) return locals.has(callee.text);
+  if (ts.isPropertyAccessExpression(callee)) {
+    return (
+      callee.name.text === "embedCss" &&
+      ts.isIdentifier(callee.expression) &&
+      namespaces.has(callee.expression.text)
+    );
+  }
+  return false;
+}
+
+/** Every CALL to `embedCss` in the given sources, with its arguments.
  *
  *  Parsed, not grepped. What has to be graded is the ARGUMENT LIST —
  *  `embedCss(accent)` and `embedCss(accent, { palette: "light" })` are the
  *  same identifier and opposite behaviours — and a regex over source text
  *  cannot tell a call from the same words inside a doc comment or a string.
  *  Both of those exist in this repo: the function's own JSDoc names its call
- *  shapes. The declaration is not a call and so is absent by construction. */
-function embedCssCallSites(): { rel: string; args: string }[] {
+ *  shapes. The declaration is not a call and so is absent by construction.
+ *
+ *  Takes its sources as an argument rather than reading `SRC_FILES` itself,
+ *  so the matching boundary described above is gradeable from fixtures. */
+function embedCssCallSites(sources: { rel: string; text: string }[]): {
+  rel: string;
+  args: string;
+}[] {
   const out: { rel: string; args: string }[] = [];
-  for (const file of SRC_FILES) {
-    const body = read(file);
-    if (!body.includes("embedCss")) continue;
-    const source = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const rel = path.relative(ROOT, file);
+  for (const { rel, text } of sources) {
+    if (!text.includes("embedCss")) continue;
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+    // Seeded with the bare name: the frame's call at embedDocument.ts sits
+    // inside the declaring module and has no import to resolve.
+    const locals = new Set<string>(["embedCss"]);
+    const namespaces = new Set<string>();
+    for (const stmt of source.statements) {
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+      if (resolveSpecifier(rel, stmt.moduleSpecifier.text) !== EMBED_MODULE) continue;
+      const bindings = stmt.importClause?.namedBindings;
+      if (!bindings) continue;
+      if (ts.isNamespaceImport(bindings)) {
+        namespaces.add(bindings.name.text);
+        continue;
+      }
+      for (const element of bindings.elements) {
+        // `propertyName` is the imported name when the binding is aliased;
+        // `name` is always the local one.
+        if ((element.propertyName ?? element.name).text === "embedCss") {
+          locals.add(element.name.text);
+        }
+      }
+    }
+
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && node.expression.getText(source) === "embedCss") {
+      if (ts.isCallExpression(node) && isEmbedCssCallee(node.expression, locals, namespaces)) {
         out.push({ rel, args: node.arguments.map((a) => a.getText(source)).join(", ") });
       }
       ts.forEachChild(node, visit);
@@ -412,7 +503,138 @@ function embedCssCallSites(): { rel: string; args: string }[] {
   return out;
 }
 
-const CALL_SITES = embedCssCallSites();
+const CALL_SITES = embedCssCallSites(
+  SRC_FILES.map((file) => ({ rel: path.relative(ROOT, file), text: read(file) })),
+);
+
+/** The import shapes a new white-body page could reach `embedCss` through,
+ *  as source text the scanner is fed directly.
+ *
+ *  These exist because the predicate above is the whole defence: a page the
+ *  scan cannot see ships `#e2e8f0` on `#ffffff` at 1.23:1 with this suite
+ *  fully green. Regressing `isEmbedCssCallee` to the bare-identifier match it
+ *  replaced (`node.expression.getText(source) === "embedCss"`) leaves the
+ *  first and fifth rows passing and turns the alias and namespace rows red. */
+const SCANNER_FIXTURES: {
+  what: string;
+  rel: string;
+  text: string;
+  expect: string[];
+}[] = [
+  {
+    what: "a plain named import — the shape today's four pages use",
+    rel: "src/app/fixture/page.tsx",
+    text: `import { embedCss } from "@/lib/legal/embedDocument";\nconst css = embedCss(accent);\n`,
+    expect: ["accent"],
+  },
+  {
+    what: "the same import under an alias",
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import { embedCss as legalCss } from "@/lib/legal/embedDocument";\n` +
+      `const css = legalCss(accent);\n`,
+    expect: ["accent"],
+  },
+  {
+    what: "a namespace import, called through the namespace",
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import * as legal from "@/lib/legal/embedDocument";\n` +
+      `const css = legal.embedCss(accent);\n`,
+    expect: ["accent"],
+  },
+  {
+    what: "an alias reached through a relative specifier, with its arguments",
+    rel: "src/app/legal/[slug]/page.tsx",
+    text:
+      `import { embedCss as sheet } from "../../../lib/legal/embedDocument";\n` +
+      `const css = sheet(accent, { palette: "light" });\n`,
+    expect: ['accent, { palette: "light" }'],
+  },
+  {
+    what: "the declaring module's own call, which has no import to resolve",
+    rel: "src/lib/legal/embedDocument.ts",
+    text: `export function embedCss(a: string) {\n  return a;\n}\nconst css = embedCss(accent);\n`,
+    expect: ["accent"],
+  },
+  // The two false positives the parse already rejects. A regression here is a
+  // red check on a tree that is actually fine, which is its own kind of bad.
+  {
+    what: "the call shape named only in a doc comment and a string literal",
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import { embedCss } from "@/lib/legal/embedDocument";\n` +
+      `/** Call embedCss(accent) for the auto palette. */\n` +
+      `const note = "embedCss(accent)";\n`,
+    expect: [],
+  },
+  {
+    what: "`embedCss` on a namespace import of an unrelated module",
+    rel: "src/app/fixture/page.tsx",
+    text: `import * as other from "@/lib/legal/embed";\nconst css = other.embedCss(accent);\n`,
+    expect: [],
+  },
+  {
+    // Only `embedCss` off the namespace, not every member of it: the draft
+    // page already imports `renderEmbedBody` from this module alongside it,
+    // and a second row here would grade the wrong argument list.
+    what: "the right namespace, but the sibling member stays out",
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import * as legal from "@/lib/legal/embedDocument";\n` +
+      `const body = legal.renderEmbedBody(doc);\n` +
+      `const css = legal.embedCss(accent, { palette: "light" });\n`,
+    expect: ['accent, { palette: "light" }'],
+  },
+  // The boundary, pinned rather than claimed. These two shapes are NOT
+  // scanned, and that is a real hole — a page built either way ships the auto
+  // palette past this suite. Neither exists in the repo and neither is a
+  // shape our pages reach for, so the cost of following them (a module graph
+  // instead of one file's imports) buys nothing today. If that changes, these
+  // rows go red and whoever widens the scan updates them deliberately.
+  {
+    what: "an aliased RE-EXPORT through a shim — a known gap, not a desire",
+    rel: "src/app/fixture/page.tsx",
+    text: `import { embedCss as sheet } from "@/lib/legal/shim";\nconst css = sheet(accent);\n`,
+    expect: [],
+  },
+  {
+    what: "the function stashed in a variable first — a known gap, not a desire",
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import { embedCss } from "@/lib/legal/embedDocument";\n` +
+      `const sheet = embedCss;\n` +
+      `const css = sheet(accent);\n`,
+    expect: [],
+  },
+];
+
+test("the embedCss scan resolves the local binding, not the callee's spelling", () => {
+  for (const fixture of SCANNER_FIXTURES) {
+    assert.deepEqual(
+      embedCssCallSites([{ rel: fixture.rel, text: fixture.text }]),
+      fixture.expect.map((args) => ({ rel: fixture.rel, args })),
+      `${fixture.what}: expected ${fixture.expect.length} call site(s) in\n${fixture.text}`,
+    );
+  }
+
+  // All three import forms in one file, so the sets are not just read one at
+  // a time — and the arguments stay attached to the right call.
+  const mixed = {
+    rel: "src/app/fixture/page.tsx",
+    text:
+      `import { embedCss, renderEmbedBody } from "@/lib/legal/embedDocument";\n` +
+      `import * as legal from "@/lib/legal/embedDocument";\n` +
+      `import { embedCss as legalCss } from "@/lib/legal/embedDocument";\n` +
+      `const a = embedCss(accent);\n` +
+      `const b = legalCss(accent, { palette: "light" });\n` +
+      `const c = legal.embedCss(accent, {});\n`,
+  };
+  assert.deepEqual(
+    embedCssCallSites([mixed]).map((s) => s.args),
+    ["accent", 'accent, { palette: "light" }', "accent, {}"],
+  );
+});
 
 /** The one call that must KEEP both palettes: the standalone frame document,
  *  which lands in an iframe on the MSP's own site and takes `auto` / `light`
