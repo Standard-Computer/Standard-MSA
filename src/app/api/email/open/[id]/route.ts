@@ -3,6 +3,7 @@
 
 import { prisma } from "@/lib/db";
 import { TRANSPARENT_GIF } from "@/lib/email/tracking";
+import { projectSignalsForOutbound } from "@/lib/sends/projection";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -21,6 +22,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         ? []
         : [prisma.emailOutbound.update({ where: { id }, data: { openedAt: new Date() } })]),
     ]);
+    // The open onto the send's trail now (SHA-5893 / GH #50), so the list's
+    // "Not opened" filter answers from the trail rather than from "whichever
+    // sends somebody happened to render". AFTER the transaction and never
+    // inside it: the delivery event is the durable fact, the projection is
+    // derived from it, and `projectSignalsForOutbound` cannot throw — this
+    // route must return the gif whatever else happens.
+    await projectSignalsForOutbound(outbound);
   }
   return new Response(new Uint8Array(TRANSPARENT_GIF), {
     headers: {

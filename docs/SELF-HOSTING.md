@@ -398,6 +398,18 @@ What you take on:
 
 - **App up, no mail**: Settings → Email shows why (missing key, unverified
   sender). A failed send keeps its unique link — copy it by hand.
+- **"I created sends and cannot see them"**: `/sends` lists every send across
+  every document, newest first — including ones created over the API and ones
+  that have never been emailed. The **Delivery** column is the one to read:
+  *Not sent* means no email has gone out at all (what a `"deliver": false`
+  API create produces), *Queued* means it is waiting on the delivery sweep,
+  and *Delivery failed* carries the provider's reason. The **Source** column
+  says whether a send came from the `/sends/new` screen or the API; "—" means
+  the row predates that column. The filter chips, document picker, search box
+  and date range all live in the URL, so a filtered view is a link you can
+  share, and the number on each chip is what you would get by adding it to
+  what is already selected. If the list looks short, check whether a chip is
+  still active — "Clear all filters" resets it.
 - **Webhooks not arriving**: check `GET /api/v1/webhooks/{id}/deliveries`
   for per-attempt status codes, and confirm the cron sweep is wired.
   Deliveries refuse private/internal destination addresses by design.

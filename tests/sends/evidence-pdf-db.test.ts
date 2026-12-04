@@ -117,7 +117,7 @@ before(async () => {
   versionId = version.id;
 
   // Send A accepts.
-  const a = await sends.createSend(versionId, ALICE);
+  const a = await sends.createSend(versionId, ALICE, "operator");
   aliceSendId = a.send.id;
   const accepted = await evidence.acceptSend(a.send.token, {
     acceptorName: "Alice Nguyen",
@@ -128,7 +128,7 @@ before(async () => {
   assert.ok(accepted.ok);
 
   // Send B declines, from a proxy that sets geo headers.
-  const b = await sends.createSend(versionId, BRUNO);
+  const b = await sends.createSend(versionId, BRUNO, "operator");
   brunoSendId = b.send.id;
   const declined = await evidence.declineSend(b.send.token, {
     reason: "Not proceeding this quarter",
@@ -390,7 +390,7 @@ test("a decline's frozen text survives a later edit to the version it was sent o
 });
 
 test("a decline with no frozen copy admits it rather than re-rendering silently", async () => {
-  const { send } = await sends.createSend(versionId, { email: "unfrozen@acme.example.test" });
+  const { send } = await sends.createSend(versionId, { email: "unfrozen@acme.example.test" }, "operator");
   await evidence.declineSend(send.token, { reason: "", ip: null, userAgent: null });
   // Strip the frozen body back out, as a decline recorded before this lane —
   // or one whose render threw — would have left it.
@@ -409,7 +409,7 @@ test("a decline with no frozen copy admits it rather than re-rendering silently"
 });
 
 test("a decline whose body cannot be re-rendered either still produces the log", async () => {
-  const { send } = await sends.createSend(versionId, { email: "norender@acme.example.test" });
+  const { send } = await sends.createSend(versionId, { email: "norender@acme.example.test" }, "operator");
   await evidence.declineSend(send.token, { reason: "", ip: "203.0.113.77", userAgent: null });
   const declined = evidence.firstDeclineOf((await sends.sendById(send.id))!);
   await prisma.sendEvent.update({
@@ -471,7 +471,7 @@ test("a body too large to freeze keeps its hash, and the hash checks the re-rend
   const { send } = await sends.createSend(bigVersion.id, {
     email: "bulky@acme.example.test",
     legalName: "Bulky Co LLC",
-  });
+  }, "operator");
   const declined = await evidence.declineSend(send.token, {
     reason: "Too long to read",
     ip: "203.0.113.91",
@@ -510,7 +510,7 @@ test("an accept after a decline keeps both acts, and the PDF shows both", async 
   const { send } = await sends.createSend(versionId, {
     email: "changed-mind@acme.example.test",
     fullName: "Casey Mind",
-  });
+  }, "operator");
   const declined = await evidence.declineSend(send.token, {
     reason: "Need to think",
     ip: "203.0.113.31",
@@ -575,7 +575,7 @@ test("both evidence downloads are operator-gated, and refuse as data not a scree
 });
 
 test("a send with no outcome, and a bad id, answer one identical 404", async () => {
-  const { send } = await sends.createSend(versionId, { email: "inflight@acme.example.test" });
+  const { send } = await sends.createSend(versionId, { email: "inflight@acme.example.test" }, "operator");
   const open = await getPdf(send.id, cookie);
   assert.equal(open.status, 404);
   const openJson = await getJson(send.id, cookie);

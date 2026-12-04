@@ -4,6 +4,7 @@
 // guarantee must hold here, not in the callers.
 
 import { prisma } from "@/lib/db";
+import { projectSignalsForOutbound } from "@/lib/sends/projection";
 
 export async function GET(
   req: Request,
@@ -45,5 +46,11 @@ export async function GET(
       metaJson: JSON.stringify({ index: n, url: target }),
     },
   });
+  // The click onto the send's trail now (SHA-5893 / GH #50), so the list's
+  // "Not clicked" filter is answered from the trail at query time. The
+  // delivery event above is already committed and this only derives from it,
+  // which is why `projectSignalsForOutbound` swallows its own failures: a
+  // recipient must get their redirect either way.
+  await projectSignalsForOutbound(outbound);
   return Response.redirect(target, 302);
 }

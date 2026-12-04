@@ -15,7 +15,7 @@ import { refNumber } from "@/lib/email/ref";
 import { serializeByKey } from "@/lib/serialize";
 import { SEND_EMAIL_KIND } from "./constants";
 import type { SendEventType } from "./lifecycle";
-import { appendSendEvent, type SendWithTrail } from "./sends";
+import { appendSendEvent, sendById, type SendWithTrail } from "./sends";
 
 /**
  * Delivery-event types that mean something in the SEND vocabulary.
@@ -164,6 +164,47 @@ async function projectUnguarded(send: SendWithTrail): Promise<number> {
     }
   }
   return projected;
+}
+
+/**
+ * Project onto the send behind ONE outbound row — called where delivery
+ * signals are BORN (SHA-5893 / GH #50).
+ *
+ * Why this exists. Until now the only projectors were two operator screens,
+ * so a delivery signal reached a send's trail when somebody happened to look
+ * at it. The send list now filters and counts IN SQL, and those filters read
+ * the trail — so a signal that is still sitting unprojected in
+ * `EmailDeliveryEvent` would put its send in the "Not opened" bucket while
+ * the open sits in the log. Projecting at creation closes that at the source:
+ * by the time any query can ask, the fact is on the trail.
+ *
+ * Every creator of an `EmailDeliveryEvent` calls this: `ingestWebhook`, the
+ * queue's `attemptDelivery`, the open pixel and the click redirect.
+ * `projectDeliverySignals` is idempotent and serialised per send, so calling
+ * it from four places — plus the list's backstop — is safe by construction.
+ *
+ * NEVER THROWS, and that is load-bearing rather than defensive habit. Two of
+ * the four callers are recipient-facing (the pixel, which must return the
+ * gif, and the click redirect, which must reach the recipient's destination),
+ * and in every caller the delivery event is ALREADY COMMITTED before this
+ * runs — this only derives from it. So a failure here costs a derived row
+ * that the next list render projects anyway, while letting it escape would
+ * cost a recipient their redirect. The signal is never lost; only its
+ * projection is delayed to the next reader.
+ */
+export async function projectSignalsForOutbound(outbound: {
+  refJson: string;
+  kind: string;
+}): Promise<number> {
+  if (outbound.kind !== SEND_EMAIL_KIND) return 0;
+  const sendId = refSendId(outbound.refJson);
+  if (sendId === null) return 0;
+  try {
+    const send = await sendById(sendId);
+    return send === null ? 0 : await projectDeliverySignals(send);
+  } catch {
+    return 0;
+  }
 }
 
 /** The outbound rows behind one send — the delivery log the detail screen shows. */

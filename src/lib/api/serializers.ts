@@ -54,6 +54,7 @@ export type SendRow = {
   id: number;
   token: string;
   status: string;
+  origin: string | null;
   createdAt: Date;
   sentAt: Date | null;
   acceptedAt: Date | null;
@@ -87,6 +88,16 @@ export function serializeSend(send: SendRow, baseUrl: string) {
      * supersede still has a working link to the copy that was signed.
      */
     superseded: isSupersededSend(send),
+    /**
+     * Which door created this send (SHA-5893 / GH #50): `"operator"`,
+     * `"api"`, or null for a send that predates the column.
+     *
+     * Add-only and read-only. Null is NOT "operator": no backfill ran,
+     * because a Send row is acceptance evidence and stamping a guessed
+     * provenance onto one would be inventing a fact. An integration that
+     * wants to find its own sends reads `"api"` and treats null as unknown.
+     */
+    origin: send.origin,
     document: {
       slug: send.documentVersion.document.slug,
       title: send.documentVersion.document.title,

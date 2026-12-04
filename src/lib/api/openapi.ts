@@ -28,6 +28,7 @@ import {
   WebhookDeliverySchema,
   WebhookSchema,
 } from "./schemas";
+import { SEND_FILTER_PARAM_SPECS } from "@/lib/sends/filters";
 import { WEBHOOK_EVENT_TYPES } from "./webhooks";
 
 const SCHEMAS: Record<string, ZodType> = {
@@ -72,6 +73,25 @@ const IDEMPOTENCY_HEADER = {
   description:
     "Retry-safe creates: the same key replays the first response instead of creating twice; the same key with a different body is a 409.",
 };
+
+/**
+ * The send-list filter parameters, derived from filters.ts (SHA-5893 / GH
+ * #50) rather than restated here.
+ *
+ * The operator screen's chips and this endpoint answer the same questions
+ * from the same predicates, so the published contract is generated from the
+ * same table the screen and the SQL read. A filter added to that module is
+ * documented here automatically; one whose polarity is dropped stops being
+ * promised here. Values are an explicit enum because the endpoint REFUSES an
+ * unsupported polarity rather than ignoring it — a caller must be able to see
+ * which ones exist.
+ */
+const SEND_FILTER_PARAMS = SEND_FILTER_PARAM_SPECS.map((spec) => ({
+  name: spec.name,
+  in: "query",
+  schema: { type: "string", enum: [...spec.values] },
+  description: spec.description,
+}));
 
 const pageParams = [
   { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } },
@@ -179,6 +199,7 @@ export function buildOpenApiDocument(baseUrl: string): Record<string, unknown> {
             { name: "status", in: "query", schema: { type: "string" } },
             { name: "contactId", in: "query", schema: { type: "integer" } },
             { name: "documentSlug", in: "query", schema: { type: "string" } },
+            ...SEND_FILTER_PARAMS,
             ...pageParams,
           ],
           responses: { "200": jsonBody({ type: "object", properties: { sends: arrayOf("Send") }, required: ["sends"] }, "Sends, newest first.") },

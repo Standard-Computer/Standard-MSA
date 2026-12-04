@@ -125,10 +125,21 @@ const BODY = ["## 1. Parties", "", "This agreement is between {{msp_name}} and {
  * names are collected instead, and `props.href` is read off the element
  * itself, so the next/link stand-in never has to run either.
  */
-function walkTree(node: unknown): { text: string; hrefs: string[]; components: string[] } {
+function walkTree(node: unknown): {
+  text: string;
+  hrefs: string[];
+  components: string[];
+  titles: string[];
+} {
   const texts: string[] = [];
   const hrefs: string[] = [];
   const components: string[] = [];
+  // SHA-5893 collects `title` for the same reason `href` is collected. /sends
+  // now carries a "Superseded" FILTER CHIP as well as the per-send marker, so
+  // counting that word in the page text can no longer tell "exactly one row
+  // is marked" from "the chip label exists". The marker's own tooltip can, and
+  // it identifies the marker rather than a word that happens to appear in it.
+  const titles: string[] = [];
   const seen = new Set<unknown>();
   const walk = (n: unknown): void => {
     if (n === null || n === undefined || typeof n === "boolean") return;
@@ -146,6 +157,7 @@ function walkTree(node: unknown): { text: string; hrefs: string[]; components: s
     const el = n as { type?: unknown; props?: Record<string, unknown> };
     const props = el.props ?? {};
     if (typeof props.href === "string") hrefs.push(props.href);
+    if (typeof props.title === "string") titles.push(props.title);
     if (typeof el.type === "function") {
       components.push((el.type as { name?: string }).name ?? "anonymous");
     }
@@ -156,8 +168,13 @@ function walkTree(node: unknown): { text: string; hrefs: string[]; components: s
     walk(props.children);
   };
   walk(node);
-  return { text: texts.join(" ").replace(/\s+/g, " "), hrefs, components };
+  return { text: texts.join(" ").replace(/\s+/g, " "), hrefs, components, titles };
 }
+
+/** The per-send Superseded marker's tooltip — the thing that identifies it. */
+const MARKER_TOOLTIP =
+  "The agreement behind this send has been superseded, so its signature link no longer works. " +
+  "Re-sending it is refused.";
 
 /** The destination of a thrown Next redirect, cross-checked against Next itself. */
 function redirectTarget(thrown: unknown): string {
@@ -268,7 +285,7 @@ async function publish(
 
 /** A send on a published version, through the real `createSend`. */
 async function sendTo(versionId: number, email: string) {
-  const { send } = await sends.createSend(versionId, { email });
+  const { send } = await sends.createSend(versionId, { email }, "operator");
   return send;
 }
 
@@ -661,15 +678,31 @@ test("the /sends report keeps a voided send visible with a Superseded marker", a
 
   // Marked, exactly once — one voided row, one marker, so the marker is
   // per-send rather than painted over the whole table.
-  const markers = page.text.match(/Superseded/g) ?? [];
+  //
+  // Counted by the marker's own TOOLTIP rather than by the word in the page
+  // text (SHA-5893): /sends now also offers a "Superseded" filter chip, and a
+  // word count cannot tell a marked row from a chip label. This is the
+  // stricter reading of the same assertion — it pins the element that claims
+  // "this send is voided", which is what #45 is about.
+  const markers = page.titles.filter((t) => t === MARKER_TOOLTIP);
   assert.equal(markers.length, 1, `expected one Superseded marker, got ${markers.length}`);
+  assert.match(page.text, /Superseded/, "the marker's label must still be rendered");
 
   // NOT in the Outcome column. Outcome answers "how did the recipient end
   // this" and a supersede is something the OPERATOR did; #39 built that
   // distinction and this must not collapse it. The voided send has no
   // outcome at all, so no outcome label may appear for it.
-  assert.ok(
-    !page.text.includes("Declined") && !page.text.includes("Accepted"),
+  //
+  // Matched against the Outcome cell's SHAPE — "Declined 12-04 03:32", a
+  // label followed by its timestamp — rather than against the bare word
+  // (SHA-5893). /sends now has "Declined" and "Signed" filter chips, so the
+  // bare word appears on every render; an outcome ENTRY never appears without
+  // the time it happened (`outcomeEntries` returns `{label, at}` pairs and
+  // the cell renders both), so this still fails the moment one is painted.
+  const outcomeEntry = /(Declined|Accepted) \d{2}-\d{2} \d{2}:\d{2}/;
+  assert.doesNotMatch(
+    page.text,
+    outcomeEntry,
     `an outcome label appeared for a merely superseded send: ${page.text}`,
   );
 
@@ -680,7 +713,26 @@ test("the /sends report keeps a voided send visible with a Superseded marker", a
   });
   const restored = walkTree(await sendsPage.default({ searchParams: Promise.resolve({}) }));
   assert.ok(
-    !restored.text.includes("Superseded"),
+    !restored.titles.includes(MARKER_TOOLTIP),
     "the marker is painted unconditionally, not derived",
+  );
+  // The chip stays — it is a filter, not a claim about a row — and the count
+  // beside it is now zero, which is the derived half said in numbers. The
+  // count is asserted rather than described: the chip renders its label and
+  // then its count, so "Superseded 1" before and "Superseded 0" after is the
+  // same derivation the marker's appearance shows, read off the number.
+  assert.ok(
+    restored.hrefs.includes("/sends?superseded=true"),
+    "the Superseded filter chip is not a per-row marker and must not disappear",
+  );
+  assert.match(
+    page.text,
+    /Superseded 1(?!\d)/,
+    `the Superseded chip did not count the one voided send: ${page.text}`,
+  );
+  assert.match(
+    restored.text,
+    /Superseded 0(?!\d)/,
+    `the Superseded chip's count did not fall to zero: ${restored.text}`,
   );
 });

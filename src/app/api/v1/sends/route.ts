@@ -24,6 +24,14 @@ import { prisma } from "@/lib/db";
 import { activeConflict } from "@/lib/legal/authoring";
 import { publishedDocument, publishedDocuments } from "@/lib/legal/documents";
 import { validateRecipientInput } from "@/lib/sends/fields";
+import {
+  EMPTY_SEND_LIST_QUERY,
+  needsDeliveryFailedIds,
+  parseSendFilterParams,
+  sendListWhere,
+  type SendFilterContext,
+} from "@/lib/sends/filters";
+import { resolveDeliveryFailedIds } from "@/lib/sends/list";
 import { dispatchSend } from "@/lib/sends/msaEmail";
 import { createSend } from "@/lib/sends/sends";
 
@@ -36,11 +44,45 @@ export const GET = apiHandler({ scope: "sends:read", endpoint: "GET /sends" }, a
   const contactId = Number(url.searchParams.get("contactId") ?? "");
   const documentSlug = url.searchParams.get("documentSlug");
 
+  // The operator list's chips, verbatim (SHA-5893 / GH #50). Not a parallel
+  // implementation: the fragments come out of the SAME filters.ts the screen
+  // and its counts use, so `notSigned=true` here and the "Not signed" chip
+  // there cannot drift into answering different questions.
+  const { filters, unsupported } = parseSendFilterParams(url.searchParams);
+  if (unsupported.length > 0) {
+    // Refused rather than ignored, which is where this deliberately diverges
+    // from the screen. A stale bookmark must not hand an operator an error
+    // page; an integration that asked for a filter and silently got an
+    // unfiltered page would act on the wrong set of agreements.
+    throw new ApiError(
+      "validation_failed",
+      `Unsupported filter: ${unsupported.join(", ")}. This endpoint answers the filters listed ` +
+        `in its OpenAPI spec, in the polarities shown there.`,
+      {
+        details: unsupported.map((param) => ({
+          path: param.split("=")[0],
+          message: `${param} is not a supported filter.`,
+        })),
+      },
+    );
+  }
+  // Resolving the delivery-failure set costs a query, so it happens only when
+  // a filter needs it — "Delivery failed" is the only one that does, because
+  // there is no FK from Send to EmailOutbound to join on.
+  const context: SendFilterContext = {
+    deliveryFailedIds: needsDeliveryFailedIds(filters)
+      ? await resolveDeliveryFailedIds()
+      : new Set<number>(),
+  };
+
   const rows = await prisma.send.findMany({
     where: {
+      ...sendListWhere(
+        { ...EMPTY_SEND_LIST_QUERY, filters, documentSlug: documentSlug || null },
+        context,
+      ),
       ...(status ? { status } : {}),
       ...(Number.isInteger(contactId) && contactId > 0 ? { recipientId: contactId } : {}),
-      ...(documentSlug ? { documentVersion: { document: { slug: documentSlug } } } : {}),
     },
     include: {
       recipient: true,
@@ -150,7 +192,10 @@ export const POST = apiHandler(
       documentVersionId = await defaultDocumentVersionId();
     }
 
-    const { send } = await createSend(documentVersionId, validation.input);
+    // "api" (SHA-5893 / GH #50): the Source column on /sends is what answers
+    // Sean's "I added some MSA Sends on the API and they were not visable" —
+    // they were listed, with nothing on the row to say they were his.
+    const { send } = await createSend(documentVersionId, validation.input, "api");
 
     // Delivery is best-effort DATA in the response. deliver:false callers
     // (a PSA that mails through its own templates) skip it entirely.

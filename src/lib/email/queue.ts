@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/db";
 import type { EmailOutbound } from "@prisma/client";
+import { projectSignalsForOutbound } from "@/lib/sends/projection";
 import { getEmailConfig } from "./config";
 import { getProvider } from "./registry";
 import { redactSecrets, secretsFrom } from "./redact";
@@ -71,6 +72,14 @@ export async function attemptDelivery(
         },
       },
     });
+    // The `sent` signal onto the send's trail immediately (SHA-5893 / GH
+    // #50), so "Not sent" on the operator list means it, rather than meaning
+    // "nobody has loaded a page since the queue ran". Only on the success
+    // branch: `recordFailure` writes a `failed` delivery event, which
+    // projection.ts deliberately does not project onto the send vocabulary
+    // (PROJECTED_TYPES explains why) — the failure surfaces through the
+    // outbound row's own status instead.
+    await projectSignalsForOutbound(outbound);
     return { sent: true };
   }
   await recordFailure(outbound, result.error, config, result.permanent, provider.slug);

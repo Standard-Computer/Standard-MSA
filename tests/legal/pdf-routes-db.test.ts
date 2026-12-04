@@ -115,7 +115,7 @@ before(async () => {
   const current = await prisma.legalDocumentVersion.findFirstOrThrow({
     where: { documentId: doc.id, version: 2 },
   });
-  await sends.createSend(current.id, RECIPIENT);
+  await sends.createSend(current.id, RECIPIENT, "operator");
 
   cookie = `${session.OPERATOR_COOKIE}=${await session.mintSession(PASSWORD)}`;
 });
