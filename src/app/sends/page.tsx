@@ -47,6 +47,7 @@ import { NO_SEND_SELECTION_WORDS, SEND_SELECTION_WORDS } from "@/lib/sends/selec
 import {
   COPY_EMAILS_PATH,
   COPY_NO_SEND_EMAILS_PATH,
+  PREVIEW_ONE_PATH,
   SELECT_ALL_MATCHING_PARAM,
   SELECT_PAGE_MARKER,
   SELECTED_ID_PARAM,
@@ -655,6 +656,19 @@ export default async function SendsPage({
                     title="Shows what a bulk send would do — how many would be sent, and which rows are skipped and why — and sends nothing until you confirm on that screen."
                   >
                     Send now
+                  </button>
+                  {/* SHA-5959 / GH #51 §2: the route to the preview screen
+                      and its test-send form. A THIRD destination for the same
+                      form; it takes exactly one row, and says so both in the
+                      title here and in the refusal that screen renders when
+                      more are ticked. */}
+                  <button
+                    type="submit"
+                    formAction={PREVIEW_ONE_PATH}
+                    className="w-full rounded border border-slate-900 px-2 py-1 text-left text-slate-900"
+                    title="Opens one recipient's copy read-only, and lets you email yourself a test of the message they would get. Takes exactly one selected row. Records nothing and sends nothing to the recipient."
+                  >
+                    Preview / send a test
                   </button>
                   {[
                     ["Enable reminders", "GH #52"],

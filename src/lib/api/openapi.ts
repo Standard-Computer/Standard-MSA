@@ -20,8 +20,10 @@ import {
   PublishSchema,
   SendCreatedSchema,
   SendCreateSchema,
+  SendDeliveredSchema,
   SendEventSchema,
   SendSchema,
+  SendSkipSchema,
   VisitStatsSchema,
   WebhookCreatedSchema,
   WebhookCreateSchema,
@@ -37,6 +39,8 @@ const SCHEMAS: Record<string, ZodType> = {
   SendCreate: SendCreateSchema,
   Send: SendSchema,
   SendCreated: SendCreatedSchema,
+  SendDelivered: SendDeliveredSchema,
+  SendSkip: SendSkipSchema,
   SendEvent: SendEventSchema,
   Document: DocumentSchema,
   DocumentCreate: DocumentCreateSchema,
@@ -226,6 +230,27 @@ export function buildOpenApiDocument(baseUrl: string): Record<string, unknown> {
           parameters: [idParam("id", "Send id.")],
           responses: {
             "200": jsonBody(ref("Send"), "The send."),
+            "404": jsonBody(ref("Error"), "No such send."),
+          },
+        }),
+      },
+      "/sends/{id}/deliver": {
+        post: op({
+          summary: "Mail an existing send's unique link",
+          scope: "sends:write",
+          idempotent: true,
+          parameters: [idParam("id", "Send id.")],
+          responses: {
+            "200": jsonBody(
+              ref("SendDelivered"),
+              "The send, with `delivery` in the same shape POST /sends returns. A send the " +
+                "eligibility rules refused is ALSO a 200: `delivery.attempted` is false and " +
+                "`skipped` names which rule said so (already signed or superseded, already " +
+                "sent, an attempt already in flight, or no usable address). That is the " +
+                "correct answer to a retry, not an error — the rules are the same ones the " +
+                "operator's bulk “Send now” applies, re-read at the moment of dispatch, so " +
+                "calling this twice mails once.",
+            ),
             "404": jsonBody(ref("Error"), "No such send."),
           },
         }),

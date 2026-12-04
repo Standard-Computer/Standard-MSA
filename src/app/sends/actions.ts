@@ -15,6 +15,7 @@ import { parseSendSelection, resolveSendSelection } from "@/lib/sends/selection"
 import { SEND_NOW_LIMIT } from "@/lib/sends/selectionForm";
 import { createSend, sendById } from "@/lib/sends/sends";
 import { isSupersededSend } from "@/lib/sends/superseded";
+import { sendMsaTestEmail } from "@/lib/sends/testSend";
 import { activeConflict } from "@/lib/legal/authoring";
 import { requireOperator } from "@/lib/auth/page";
 
@@ -202,4 +203,60 @@ export async function sendNowAction(formData: FormData): Promise<void> {
   );
   const summary = sendNowSummary(outcome);
   finish("/sends", summary.ok, summary.message);
+}
+
+/**
+ * Mail the operator a test copy of one send's email (SHA-5959 / GH #51 §2).
+ *
+ * Submitted by the form on `/sends/{id}/preview` — the screen that already
+ * shows the recipient's rendered copy read-only — and it redirects back
+ * there, so the result lands next to the thing it is a test of.
+ *
+ * A THIN WRAPPER on purpose: every rule lives in `sendMsaTestEmail`
+ * (src/lib/sends/testSend.ts), which lists them. In particular the empty
+ * address, the shape check, the unconfigured provider and the hourly limit
+ * are all re-asked THERE rather than here, because the API-shaped path and
+ * this one must refuse identically, and because the screen's own prefill and
+ * disabled button are not gates — a server action is a POST endpoint on its
+ * page's path (see the AUTH note above), so this has to stand on its own
+ * against a hand-made post that never saw the screen.
+ *
+ * Writes nothing to the send: see `sendMsaTestEmail`. The redirect carries
+ * the composed SUBJECT on success, which is the shortest thing that proves
+ * to the operator which message went and that it carried the `[TEST]` prefix.
+ */
+export async function testSendAction(formData: FormData): Promise<void> {
+  const sendId = Number(String(formData.get("sendId") ?? ""));
+  // Gated on the PREVIEW path, so an unauthenticated post is redirected to
+  // the login screen that returns there — the same `next` target the page
+  // itself uses.
+  await requireOperator(
+    Number.isInteger(sendId) && sendId > 0 ? `/sends/${sendId}/preview` : "/sends",
+  );
+  if (!Number.isInteger(sendId) || sendId <= 0) {
+    finish("/sends", false, "Unknown send.");
+  }
+  const send = await sendById(sendId);
+  if (!send) {
+    finish("/sends", false, "Unknown send.");
+  }
+  // NOT refused for a superseded or signed send: #51 §2 says a test send
+  // "works for any send, including superseded and signed ones (it is a
+  // preview)". The notice the recipient would see is carried into the test
+  // email instead, in the shared wording.
+  const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
+  const result = await sendMsaTestEmail({
+    send,
+    to: String(formData.get("testTo") ?? ""),
+    mspName: identity?.name ?? null,
+  });
+  if (!result.ok) {
+    finish(`/sends/${sendId}/preview`, false, result.error);
+  }
+  finish(
+    `/sends/${sendId}/preview`,
+    true,
+    `Test sent: “${result.message.subject}”. Nothing was recorded against this send, and ` +
+      `nothing went to ${send.recipient.email}.`,
+  );
 }

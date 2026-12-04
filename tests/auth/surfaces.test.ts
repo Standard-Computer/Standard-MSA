@@ -119,6 +119,12 @@ test("a literal /sends/<word> screen is not swallowed by /sends/[id]", () => {
   // reorder would go unnoticed without this: the pattern is the tell.
   assert.equal(classifyPath("/sends/emails").pattern, "/sends/emails");
   assert.equal(classifyPath("/sends/send-now").pattern, "/sends/send-now");
+  // SHA-5959 / GH #51 §2's route into the preview. Added here rather than
+  // relying on coverage.test.ts, which was MEASURED to stay green with this
+  // screen's entry deleted: the route-is-classified check asks only whether
+  // the path falls to UNMATCHED, and `/sends/[id]` answers for it instead —
+  // as the send DETAIL screen. The verdict is the only thing that sees it.
+  assert.equal(classifyPath("/sends/preview").pattern, "/sends/preview");
   // And the general entry still owns a real id.
   assert.equal(classifyPath("/sends/12").pattern, "/sends/[id]");
 });

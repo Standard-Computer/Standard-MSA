@@ -14,6 +14,8 @@ import { DocumentCreateSchema, IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/
 import { DOCUMENT_KIND_MAX_LENGTH, resolveDocumentKind } from "../../src/lib/legal/authoringRules";
 import { serializeDocument, serializeSend } from "../../src/lib/api/serializers";
 import { SEND_FILTERS, SEND_FILTER_PARAM_SPECS } from "../../src/lib/sends/filters";
+import { BULK_SKIP_CODE_NAME } from "../../src/lib/sends/selection";
+import { BULK_SKIP_CODES } from "../../src/lib/sends/selectionForm";
 import { SEND_ORIGINS } from "../../src/lib/sends/origin";
 
 const doc = buildOpenApiDocument("https://msa.example.com") as {
@@ -292,6 +294,55 @@ test("GET /sends publishes every send filter, and only in polarities that exist"
       `the "${filter.label}" filter is not reachable through any documented query parameter`,
     );
   }
+});
+
+test("POST /sends/{id}/deliver publishes the same delivery object POST /sends does", () => {
+  // SHA-5959 / GH #51 §3: "it returns the same `delivery` object POST
+  // /api/v1/sends returns — same shape, not a new one." The two schemas are
+  // hand-kept in the same file but as separate extends, so this pins them to
+  // each other: `SendDelivered` must be `SendCreated` plus exactly `skipped`.
+  const created = doc.components.schemas.SendCreated as { properties: Record<string, unknown> };
+  const delivered = doc.components.schemas.SendDelivered as {
+    properties: Record<string, unknown>;
+  };
+  assert.deepEqual(
+    Object.keys(delivered.properties).filter((k) => !(k in created.properties)),
+    ["skipped"],
+    "SendDelivered answers with fields SendCreated does not",
+  );
+  assert.deepEqual(
+    Object.keys(created.properties).filter((k) => !(k in delivered.properties)),
+    [],
+    "SendDelivered dropped a field SendCreated promises",
+  );
+  assert.deepEqual(created.properties.delivery, delivered.properties.delivery);
+
+  // And the endpoint is documented as idempotent, which is what #51 asks for
+  // ("idempotent in the same way the other creates are").
+  const params =
+    (doc.paths["/sends/{id}/deliver"].post as { parameters?: { name: string }[] }).parameters ?? [];
+  assert.ok(
+    params.some((p) => p.name === "Idempotency-Key"),
+    "POST /sends/{id}/deliver does not document Idempotency-Key",
+  );
+});
+
+test("the published skip codes are the eligibility rules' own codes", () => {
+  // SHA-5959. `POST /sends/{id}/deliver` hands `BulkSkipReason` straight out
+  // of src/lib/sends/sendNow.ts, so the published enum is GENERATED from
+  // `BULK_SKIP_CODES` rather than copied. What this pins is the drift that
+  // generation does not prevent on its own: a code the rules can answer with
+  // and the spec does not list would reach an integration undocumented, and a
+  // listed code no rule produces is a promise nothing keeps.
+  const skip = doc.components.schemas.SendSkip as {
+    properties: { code: { enum?: string[] }; label: object; title: object };
+  };
+  assert.deepEqual([...(skip.properties.code.enum ?? [])].sort(), [...BULK_SKIP_CODES].sort());
+  // Every code has an operator-facing name, which is the exhaustive Record
+  // the screens render from — so the two vocabularies are the same size.
+  assert.deepEqual(Object.keys(BULK_SKIP_CODE_NAME).sort(), [...BULK_SKIP_CODES].sort());
+  // The published object is the same three fields the UI gets.
+  assert.deepEqual(Object.keys(skip.properties).sort(), ["code", "label", "title"]);
 });
 
 test("the published Idempotency-Key maxLength is the enforced limit, not a copy", () => {

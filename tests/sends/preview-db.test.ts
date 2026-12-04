@@ -70,6 +70,7 @@ let prisma: typeof import("../../src/lib/db").prisma;
 let sends: typeof import("../../src/lib/sends/sends");
 let acceptPanel: typeof import("../../src/components/sends/AcceptPanel");
 let previewPage: typeof import("../../src/app/sends/[id]/preview/page");
+let routerPage: typeof import("../../src/app/sends/preview/page");
 let detailPage: typeof import("../../src/app/sends/[id]/page");
 let recipientPage: typeof import("../../src/app/msa/[token]/page");
 
@@ -116,14 +117,23 @@ function collect(node: unknown): { elements: Element[]; text: string; html: stri
   };
 }
 
-const renderPreview = async (id: number | string) =>
-  collect(await previewPage.default({ params: Promise.resolve({ id: String(id) }) }));
+const renderPreview = async (
+  id: number | string,
+  query: Record<string, string | string[] | undefined> = {},
+) =>
+  collect(
+    await previewPage.default({
+      params: Promise.resolve({ id: String(id) }),
+      searchParams: Promise.resolve(query),
+    }),
+  );
 
 before(async () => {
   prisma = (await import("../../src/lib/db")).prisma;
   sends = await import("../../src/lib/sends/sends");
   acceptPanel = await import("../../src/components/sends/AcceptPanel");
   previewPage = await import("../../src/app/sends/[id]/preview/page");
+  routerPage = await import("../../src/app/sends/preview/page");
   detailPage = await import("../../src/app/sends/[id]/page");
   recipientPage = await import("../../src/app/msa/[token]/page");
 
@@ -399,5 +409,266 @@ test("the preview is operator-gated: no session, no agreement text", async () =>
     );
   } finally {
     sessionCookie = held;
+  }
+});
+
+// ── The test send on this screen (SHA-5959 / GH #51 §2) ─────────────────────
+//
+// EXTENDING this file rather than starting another, because the claim #51
+// hangs on §2 is the claim this file already makes: "No SendEvent on the real
+// send, ever — same claim preview-db.test.ts makes, made the same way".
+// Adding the test-send form added three reads to this screen
+// (`getEmailConfig`, the MSP row, the test-send count) and one composer call,
+// and the "records NOTHING" tests above now cover all of them — but only on
+// the UNCONFIGURED path, because without a provider the composer is never
+// reached. So the write-free claim is re-made below with email configured,
+// which is the arm that actually runs the new code.
+
+// ── The route INTO this screen (/sends/preview) ─────────────────────────────
+
+/** Where /sends/preview redirected, or the refusal it rendered instead. */
+async function routeTo(
+  query: Record<string, string | string[] | undefined>,
+): Promise<{ redirect: string | null; text: string }> {
+  try {
+    const tree = await routerPage.default({ searchParams: Promise.resolve(query) });
+    return { redirect: null, text: collect(tree).text };
+  } catch (thrown) {
+    const digest = (thrown as { digest?: unknown } | null)?.digest;
+    assert.equal(typeof digest, "string", `not a redirect and not a render: ${String(thrown)}`);
+    const parts = String(digest).split(";");
+    assert.equal(parts[0], "NEXT_REDIRECT");
+    return { redirect: parts[2] ?? "", text: "" };
+  }
+}
+
+test("one ticked row redirects to that send's preview", async () => {
+  const id = await seed("one@example.test");
+  const { redirect } = await routeTo({ id: String(id) });
+  assert.equal(redirect, `/sends/${id}/preview`);
+});
+
+test("more than one ticked row is refused, naming the count", async () => {
+  // #51 §2 asks for the route "when exactly one row is selected". The bar
+  // cannot enforce that — it is a GET form, and a hand-made query walks past
+  // any client-side disable — so the rule is re-asked on the server.
+  const first = await seed("a@example.test");
+  const second = await seed("b@example.test");
+  const { redirect, text } = await routeTo({ id: [String(first), String(second)] });
+  assert.equal(redirect, null, "two selected rows previewed one of them anyway");
+  assert.match(text, /Preview acts on one send at a time, and 2 are selected/);
+  assert.match(text, /Nothing has been done/);
+});
+
+test("an empty or unresolvable selection is refused, not redirected", async () => {
+  const nothing = await routeTo({});
+  assert.equal(nothing.redirect, null);
+  assert.ok(nothing.text.length > 0, "an empty selection rendered no reason");
+
+  const gone = await routeTo({ id: "999999" });
+  assert.equal(gone.redirect, null);
+  assert.match(gone.text, /None of those sends exist any more/);
+});
+
+test("an all-that-match selection over one row is refused by the shared gate", async () => {
+  // `PREVIEW_ONE_LIMIT` is 1, so the refusal comes from `resolveSendSelection`
+  // — the same gate every bulk action goes through — and names both numbers.
+  await seed("m1@example.test");
+  await seed("m2@example.test");
+  const { redirect, text } = await routeTo({ all: "2" });
+  assert.equal(redirect, null);
+  assert.match(text, /2 sends match this filter, and this action takes at most 1 at a time/);
+});
+
+test("the router is operator-gated and writes nothing", async () => {
+  const id = await seed("gated@example.test");
+  const before_ = await trailOf(id);
+  const held = sessionCookie;
+  sessionCookie = "";
+  try {
+    const { redirect } = await routeTo({ id: String(id) });
+    assert.match(redirect ?? "", /^\/login/, "an unauthenticated route must go to login");
+  } finally {
+    sessionCookie = held;
+  }
+  assert.deepEqual(await trailOf(id), before_, "the router wrote to the send");
+});
+
+// ── The test send on this screen ────────────────────────────────────────────
+
+/** Make `getEmailConfig()` report configured, without dialling anything. */
+function configureEmail(): () => void {
+  const held = {
+    provider: process.env.EMAIL_PROVIDER,
+    from: process.env.EMAIL_FROM,
+    host: process.env.SMTP_HOST,
+    port: process.env.SMTP_PORT,
+  };
+  process.env.EMAIL_PROVIDER = "smtp";
+  process.env.EMAIL_FROM = "msa@example.test";
+  // Port 1 on loopback: nothing listens, so an accidental real send fails
+  // locally instead of leaving the box. Nothing in these tests sends.
+  process.env.SMTP_HOST = "127.0.0.1";
+  process.env.SMTP_PORT = "1";
+  return () => {
+    for (const [name, value] of [
+      ["EMAIL_PROVIDER", held.provider],
+      ["EMAIL_FROM", held.from],
+      ["SMTP_HOST", held.host],
+      ["SMTP_PORT", held.port],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+}
+
+test("with email configured the preview still records NOTHING", async () => {
+  // The non-vacuous half of the claim above: this arm reaches
+  // `draftMsaTestSend`, which calls `composeMsaEmail`, `activeConflict` and
+  // the outbound count. If any of them were ever to write — or if somebody
+  // moved the actual send into the render — this is what reds.
+  const restore = configureEmail();
+  try {
+    const id = await seed("dana@example.test", { events: ["sent"] });
+    const before_ = await trailOf(id);
+    const outbounds = await prisma.emailOutbound.count();
+
+    await renderPreview(id);
+    await renderPreview(id);
+
+    assert.deepEqual(await trailOf(id), before_, "the preview wrote to the send");
+    assert.equal(await prisma.emailOutbound.count(), outbounds, "the preview MAILED something");
+  } finally {
+    restore();
+  }
+});
+
+test("the test-send form is on the screen, prefilled from the MSP notify address", async () => {
+  const restore = configureEmail();
+  try {
+    await prisma.mspIdentity.deleteMany();
+    await prisma.mspIdentity.create({
+      data: { name: "Standard Computer", email: "ops@example.test" },
+    });
+    const id = await seed("dana@example.test");
+    const { elements, text } = await renderPreview(id);
+
+    assert.match(text, /Send a test to this address/);
+    const field = elements.find((el) => el.props.name === "testTo");
+    assert.ok(field, "no address field on the preview screen");
+    // PREFILLED, not defaulted: the action refuses an empty box rather than
+    // falling back to this address, which is what keeps it from being a relay.
+    assert.equal(field!.props.defaultValue, "ops@example.test");
+    const hidden = elements.find((el) => el.props.name === "sendId");
+    assert.ok(hidden, "the form does not carry the send id");
+    assert.equal(hidden!.props.value, id);
+    assert.ok(
+      elements.some((el) => String(el.props.title ?? "").includes("Mails this one message")),
+      "no submit button for the test send",
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("the screen shows the composed test email, and it is not the live link", async () => {
+  // The screen and the action share ONE composed object, so what an operator
+  // reads here is what the email carries — which is what lets this assertion
+  // stand in for the mail nothing in CI can receive.
+  const restore = configureEmail();
+  try {
+    const id = await seed("dana@example.test");
+    const send = await prisma.send.findUniqueOrThrow({ where: { id } });
+    const { text } = await renderPreview(id);
+
+    assert.match(text, /\[TEST\] Managed Services Agreement/);
+    assert.match(text, /This is a test\. Nothing was sent to dana@example\.test\./);
+    assert.ok(
+      text.includes(`${process.env.APP_BASE_URL}/sends/${id}/preview`),
+      "the shown test email does not carry the preview link",
+    );
+    // THE security claim, on the rendered screen: the recipient's token is
+    // nowhere in what would be mailed.
+    assert.ok(!text.includes(send.token), "the screen shows the live signing token");
+  } finally {
+    restore();
+  }
+});
+
+test("with email unconfigured the control is replaced by the reason", async () => {
+  // #51 §2.10. The action re-checks it too — a screen that renders no button
+  // protects nothing — which is asserted in test-send-db.test.ts.
+  const id = await seed("dana@example.test");
+  const { elements, text } = await renderPreview(id);
+  assert.match(text, /Email is not configured, so no test can be sent\./);
+  assert.match(text, /No email provider configured/);
+  assert.ok(
+    !elements.some((el) => el.props.name === "testTo"),
+    "the address field is offered while email is unconfigured",
+  );
+});
+
+test("the last test send's result is shown, in both polarities", async () => {
+  const restore = configureEmail();
+  try {
+    const id = await seed("dana@example.test");
+    const ok = await renderPreview(id, { ok: "1", msg: "Test sent: “[TEST] x”." });
+    assert.match(ok.text, /Test sent: “\[TEST\] x”\./);
+    const bad = await renderPreview(id, { ok: "0", msg: "Nothing was sent. “x” is not valid." });
+    assert.match(bad.text, /Nothing was sent\. “x” is not valid\./);
+  } finally {
+    restore();
+  }
+});
+
+test("a superseded send's test carries the shared dead-link notice", async () => {
+  // #51 §2.9: "show the superseded notice via the existing superseded.ts
+  // wording, don't re-spell retiredAt". The notice in the test email is the
+  // same sentence the recipient's own page shows, which is asserted by
+  // comparing it with what the page renders for the same send.
+  const restore = configureEmail();
+  try {
+    const id = await seed("voided@example.test", { versionId: addendumVersionId });
+    await prisma.legalDocument.update({
+      where: { id: addendumDocId },
+      data: { retiredAt: new Date("2026-11-25T00:00:00Z") },
+    });
+    const { text } = await renderPreview(id);
+    // Once in the page's own amber notice, and once inside the composed test
+    // email below it — so the operator reading the test sees what the
+    // recipient sees.
+    assert.ok(
+      text.split("has been replaced and this signature link is no longer valid").length - 1 >= 2,
+      "the superseded notice is not carried into the test email",
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("over the hourly limit the screen says so and offers no button", async () => {
+  const restore = configureEmail();
+  try {
+    const id = await seed("dana@example.test");
+    for (let i = 0; i < 10; i += 1) {
+      await prisma.emailOutbound.create({
+        data: {
+          toAddress: "ops@example.test",
+          subject: `[TEST] planted ${i}`,
+          bodyText: "planted",
+          kind: "test-send",
+          status: "sent",
+        },
+      });
+    }
+    const { elements, text } = await renderPreview(id);
+    assert.match(text, /already sent 10 test emails in the last hour/);
+    assert.ok(
+      !elements.some((el) => el.props.name === "testTo"),
+      "the address field is offered over the limit",
+    );
+  } finally {
+    restore();
   }
 });

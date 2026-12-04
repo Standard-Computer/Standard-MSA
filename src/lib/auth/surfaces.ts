@@ -202,6 +202,16 @@ export const SURFACES: readonly Surface[] = [
   // operator SCREEN and would answer a download with a 303 (SHA-5823).
   { pattern: "/sends/[id]/evidence/pdf", kind: "operator", refusal: "status" },
   { pattern: "/sends/[id]/evidence", kind: "operator", refusal: "status" },
+  // The selection bar's route INTO that preview (SHA-5959 / GH #51 §2), and
+  // it has to be listed for the ordering reason above and not merely because
+  // it should be: "preview" is a literal segment that `/sends/[id]` below
+  // would otherwise swallow, so leaving it out does not fall through to
+  // UNMATCHED at all — it is silently classified as the send DETAIL screen.
+  // Measured: with this entry removed, tests/auth/coverage.test.ts stays
+  // green. The two happen to want the same answer today, which is exactly
+  // what makes the accident invisible; the pattern pin in
+  // tests/auth/surfaces.test.ts is what holds the order.
+  { pattern: "/sends/preview", kind: "operator", refusal: "redirect" },
   // The operator's read-only preview of the recipient's copy (SHA-5908 /
   // GH #50 §4). Listed explicitly, not left to UNMATCHED: it renders the
   // agreement body prepared for one named recipient, so "deny by default"

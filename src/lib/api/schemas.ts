@@ -10,6 +10,7 @@
 
 import { z } from "zod";
 import { SEND_ORIGINS } from "@/lib/sends/origin";
+import { BULK_SKIP_CODES } from "@/lib/sends/selectionForm";
 import { API_SCOPES } from "./keys";
 import { WEBHOOK_EVENT_TYPES } from "./webhooks";
 
@@ -188,6 +189,34 @@ export const DeliveryInfoSchema = z.object({
 });
 
 export const SendCreatedSchema = SendSchema.extend({ delivery: DeliveryInfoSchema });
+
+/**
+ * Why `POST /sends/{id}/deliver` mailed nothing (SHA-5959 / GH #51 §3).
+ *
+ * The SAME object the operator screens render as a row chip —
+ * `BulkSkipReason` in src/lib/sends/selection.ts — published field for field,
+ * because #51 says a skip is "a defined response, not a 500: return the skip
+ * reason the same way the UI gets it". `code` is the stable half; the two
+ * sentences are the operator's wording and may be reworded.
+ *
+ * The `code` enum is GENERATED from that union rather than copied, so a
+ * seventh skip reason added to the eligibility rules is published here
+ * automatically instead of reaching an integration undocumented.
+ */
+export const SendSkipSchema = z.object({
+  code: z
+    .enum(BULK_SKIP_CODES)
+    .describe("Stable machine-readable reason — branch on this, not the sentences."),
+  label: z.string().describe("The operator-facing chip, e.g. “Skipped: already sent”."),
+  title: z.string().describe("Why, in a sentence, including what to do instead."),
+});
+
+export const SendDeliveredSchema = SendSchema.extend({
+  delivery: DeliveryInfoSchema,
+  skipped: SendSkipSchema.nullable().describe(
+    "Null when delivery was attempted. Non-null when an eligibility rule refused it, in which case `delivery` reads attempted:false and carries the same reason.",
+  ),
+});
 
 export const SendEventSchema = z.object({
   type: z.string(),

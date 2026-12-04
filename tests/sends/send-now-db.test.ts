@@ -547,6 +547,15 @@ test("/sends offers Send now on the same form as Copy emails, with no JavaScript
     walked.buttonFormActions.includes(selectionForm.SEND_NOW_PATH),
     "a submit button must carry formAction=/sends/send-now",
   );
+  // A THIRD destination on the same form (SHA-5959 / GH #51 §2): the route
+  // into the preview and its test-send form. Asserted here beside Send now
+  // because the thing worth pinning is that all three read ONE selection
+  // through one parser — a destination reached by its own form would be a
+  // second wire contract to keep in step.
+  assert.ok(
+    walked.buttonFormActions.includes(selectionForm.PREVIEW_ONE_PATH),
+    "a submit button must carry formAction=/sends/preview",
+  );
   // And it is no longer the disabled placeholder it shipped as in #50.
   assert.ok(
     !walked.disabledLabels.some((label) => label.includes("Send now")),
