@@ -4,6 +4,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { projectSignalsForOutbound } from "@/lib/sends/projection";
 import { getProvider } from "./registry";
 import type { DeliveryEvent, ResolvedEmailConfig } from "./types";
 
@@ -98,5 +99,11 @@ async function recordEvent(event: DeliveryEvent): Promise<boolean> {
   if (status) {
     await prisma.emailOutbound.update({ where: { id: outbound.id }, data: { status } });
   }
+  // Onto the send's trail now, not when an operator next opens a screen
+  // (SHA-5893 / GH #50). The send list filters and counts IN SQL over that
+  // trail, so a delivered / opened / clicked / bounced signal left
+  // unprojected is a send sitting in the wrong bucket. Idempotent,
+  // serialised per send, and a no-op for mail that is not an MSA send.
+  await projectSignalsForOutbound(outbound);
   return true;
 }
