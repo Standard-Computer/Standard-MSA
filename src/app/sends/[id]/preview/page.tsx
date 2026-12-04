@@ -97,8 +97,19 @@ export default async function SendPreviewPage({
 
       {/* The same sm-l-* stylesheet the recipient's page, the public /legal
           pages and the embed use, so a preview looks like the thing it is
-          previewing rather than like an operator screen. */}
-      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
+          previewing rather than like an operator screen.
+
+          PINNED LIGHT (SHA-5892 / GH #49), for the same reason and in the same
+          form as the recipient's own page: this is not the embed frame, it sits
+          on the root layout's `bg-white` body, and in the auto form an operator
+          whose OS is in dark mode read the dark palette's #e2e8f0 on that white
+          surface — 1.23:1 — on the one screen whose entire purpose is reading
+          the agreement text. Pinning also keeps the promise this screen makes
+          one line above: a preview of what the recipient sees, which is itself
+          pinned light, not a preview tinted by the operator's OS. */}
+      <style
+        dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor, { palette: "light" }) }}
+      />
 
       <h1 className="mt-6 text-2xl font-bold">{rendered.title}</h1>
       <p className="mt-1 text-sm text-slate-500">

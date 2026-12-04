@@ -425,6 +425,7 @@ const WHITE_BODY_PAGES = [
   ["src/app/legal/[slug]/page.tsx", "the public current-version page"],
   ["src/app/legal/[slug]/[version]/page.tsx", "the public version page"],
   ["src/app/documents/[slug]/draft/page.tsx", "the operator's draft preview"],
+  ["src/app/sends/[id]/preview/page.tsx", "the operator's send preview"],
 ] as const;
 
 const PINNED_LIGHT = /palette\s*:\s*"light"/;

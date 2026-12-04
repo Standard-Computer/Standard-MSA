@@ -192,8 +192,21 @@ export function SelectionBar({
 
   // Which sentence, and whether it is a claim or an instruction, is decided
   // in selectionBar.ts; all that is left here is where the emphasis goes.
+  //
+  // `aria-live` because this text is the ONLY place one reading is stated. A
+  // screen-reader operator who ticks a box hears that box's own label, so they
+  // are never misled about what they just armed — but the matching-mode
+  // sentence's second clause, "the N rows you ticked are ignored", is said
+  // nowhere else, and it is the clause that disambiguates the both-ticked case
+  // the parser exists to resolve. Without this it is sighted-only. `polite`
+  // rather than `assertive`: it follows the operator's own click, so it should
+  // queue behind the checkbox's label rather than interrupt it.
   return (
-    <span ref={anchor} className={reading.emphasised ? "text-slate-900" : "text-slate-700"}>
+    <span
+      ref={anchor}
+      aria-live="polite"
+      className={reading.emphasised ? "text-slate-900" : "text-slate-700"}
+    >
       {reading.emphasised ? <strong>{reading.headline}</strong> : reading.headline}
       {reading.detail}
     </span>
