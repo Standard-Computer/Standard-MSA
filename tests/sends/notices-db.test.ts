@@ -90,8 +90,8 @@ async function noticeMailFor(recipientId: number): Promise<number> {
 }
 
 test("the notice goes to everyone behind the current version, once", async () => {
-  const dana = await sends.createSend(v1Id, { email: "dana@mail.shadowpsa.com" });
-  const sam = await sends.createSend(v1Id, { email: "sam@mail.shadowpsa.com" });
+  const dana = await sends.createSend(v1Id, { email: "dana@mail.shadowpsa.com" }, "operator");
+  const sam = await sends.createSend(v1Id, { email: "sam@mail.shadowpsa.com" }, "operator");
 
   const candidates = await notices.listNoticeCandidates();
   assert.equal(candidates.length, 1, "v1 recipients are behind v2");
@@ -140,7 +140,7 @@ test("pressing send again mails nobody and writes no second notice", async () =>
 });
 
 test("a recipient added after the notice is reached, and the earlier ones are not re-mailed", async () => {
-  const late = await sends.createSend(v1Id, { email: "late@mail.shadowpsa.com" });
+  const late = await sends.createSend(v1Id, { email: "late@mail.shadowpsa.com" }, "operator");
 
   const result = await notices.sendUpdateNotice({ documentId, audience: "all" });
   assert.ok(result.ok, "there is somebody new to tell, so the notice is not refused");
@@ -173,7 +173,7 @@ test("a simultaneous double-click sends one notice, not two", async () => {
       publishedAt: new Date("2026-11-02T00:00:00Z"),
     },
   });
-  const rae = await sends.createSend(old.id, { email: "rae@mail.shadowpsa.com" });
+  const rae = await sends.createSend(old.id, { email: "rae@mail.shadowpsa.com" }, "operator");
 
   // Both requests in flight before either has written anything.
   const [a, b] = await Promise.all([

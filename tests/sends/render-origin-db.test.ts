@@ -163,7 +163,7 @@ test("one send, two hosts: one markdown and one hash", async () => {
   const { send } = await sends.createSend(versionId, {
     email: "hosts@northwind.test",
     fullName: "Hazel Ost",
-  });
+  }, "operator");
   const row = await sends.sendByToken(send.token);
 
   const proxied = await render.renderSendDocument(row!, { requestHeaders: PROXIED });
@@ -206,7 +206,7 @@ test("the frozen evidence copy survives being re-read on another host", async ()
   const { send } = await sends.createSend(versionId, {
     email: "frozen@northwind.test",
     fullName: "Fran Ozen",
-  });
+  }, "operator");
 
   // Frozen with no request scope at all — `acceptSend` renders the copy it
   // is about to store, exactly as the server action reaches it.
@@ -240,7 +240,7 @@ test("a stored legalUrl wins, and is host-independent too", async () => {
     data: { legalUrl: "https://northwind.test/legal" },
   });
 
-  const { send } = await sends.createSend(versionId, { email: "stored@northwind.test" });
+  const { send } = await sends.createSend(versionId, { email: "stored@northwind.test" }, "operator");
   const row = await sends.sendByToken(send.token);
   const proxied = await render.renderSendDocument(row!, { requestHeaders: PROXIED });
   const local = await render.renderSendDocument(row!, { requestHeaders: LOCAL });

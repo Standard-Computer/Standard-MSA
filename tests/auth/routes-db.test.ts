@@ -68,7 +68,7 @@ before(async () => {
     },
   });
 
-  const created = await sends.createSend(version.id, RECIPIENT);
+  const created = await sends.createSend(version.id, RECIPIENT, "operator");
   sendId = created.send.id;
   token = created.send.token;
 

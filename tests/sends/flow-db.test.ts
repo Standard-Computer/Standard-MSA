@@ -98,12 +98,12 @@ async function fakeOutbound(sendId: number, to: string, events: { type: string; 
 }
 
 test("a send to one address produces a unique URL and freezes its merge variables", async () => {
-  const first = await sends.createSend(versionId, { email: "dana@mail.shadowpsa.com" });
+  const first = await sends.createSend(versionId, { email: "dana@mail.shadowpsa.com" }, "operator");
   const second = await sends.createSend(versionId, {
     email: "Dana@Mail.ShadowPSA.com", // same person, different case
     fullName: "Dana Reyes",
     companyName: "Reyes Dental",
-  });
+  }, "operator");
 
   assert.notEqual(first.send.token, second.send.token, "each send gets its own token");
   assert.ok(tokens.isSendTokenShape(first.send.token));
@@ -145,8 +145,8 @@ test("a send to one address produces a unique URL and freezes its merge variable
 
 test("a non-destructive re-send does not blank details an earlier send captured", async () => {
   const email = "quiet@mail.shadowpsa.com";
-  await sends.createSend(versionId, { email, fullName: "Quiet Person", phone: "+1 555 010 0100" });
-  const sparse = await sends.createSend(versionId, { email }); // operator retyped nothing
+  await sends.createSend(versionId, { email, fullName: "Quiet Person", phone: "+1 555 010 0100" }, "operator");
+  const sparse = await sends.createSend(versionId, { email }, "operator"); // operator retyped nothing
 
   const recipient = await prisma.recipient.findUniqueOrThrow({
     where: { id: sparse.send.recipientId },
@@ -159,7 +159,7 @@ test("opening, clicking and accepting each land a distinct timestamped event", a
   const { send } = await sends.createSend(versionId, {
     email: "funnel@mail.shadowpsa.com",
     fullName: "Funnel Tester",
-  });
+  }, "operator");
 
   await fakeOutbound(send.id, "funnel@mail.shadowpsa.com", [
     { type: "sent", source: "app", at: new Date("2026-11-18T10:00:00Z") },
@@ -227,7 +227,7 @@ test("opening, clicking and accepting each land a distinct timestamped event", a
 });
 
 test("projection is idempotent — safe to run on every page load", async () => {
-  const { send } = await sends.createSend(versionId, { email: "idem@mail.shadowpsa.com" });
+  const { send } = await sends.createSend(versionId, { email: "idem@mail.shadowpsa.com" }, "operator");
   await fakeOutbound(send.id, "idem@mail.shadowpsa.com", [
     { type: "sent", source: "app", at: new Date("2026-11-18T11:00:00Z") },
     // Three genuine opens at the same second: distinct events, all kept.
@@ -256,7 +256,7 @@ test("projection is idempotent — safe to run on every page load", async () => 
 });
 
 test("two concurrent page loads project each delivery signal exactly once", async () => {
-  const { send } = await sends.createSend(versionId, { email: "concurrent@mail.shadowpsa.com" });
+  const { send } = await sends.createSend(versionId, { email: "concurrent@mail.shadowpsa.com" }, "operator");
   await fakeOutbound(send.id, "concurrent@mail.shadowpsa.com", [
     { type: "sent", source: "app", at: new Date("2026-11-18T13:00:00Z") },
     { type: "delivered", source: "webhook", at: new Date("2026-11-18T13:00:30Z") },
@@ -288,7 +288,7 @@ test("an acceptance produces a retrievable, self-contained evidence record", asy
     fullName: "Eve Idence",
     companyName: "Idence Dental",
     address: "100 Main St, Springfield IL",
-  });
+  }, "operator");
   await sends.appendSendEvent(send.id, { type: "viewed", meta: { seconds: 45 } });
 
   const result = await evidence.acceptSend(send.token, {
@@ -338,7 +338,7 @@ test("the frozen evidence body names the acceptance date, and matches a later re
   const { send } = await sends.createSend(versionId, {
     email: "dated@mail.shadowpsa.com",
     fullName: "Dee Ated",
-  });
+  }, "operator");
 
   // Control: an unaccepted agreement genuinely has no effective date, so the
   // body says so in prose. This is the wording the frozen copy must NOT keep.
@@ -380,7 +380,7 @@ test("the frozen evidence body names the acceptance date, and matches a later re
 });
 
 test("a double-submitted acceptance keeps the first signature, and writes no second one", async () => {
-  const { send } = await sends.createSend(versionId, { email: "double@mail.shadowpsa.com" });
+  const { send } = await sends.createSend(versionId, { email: "double@mail.shadowpsa.com" }, "operator");
   const first = await evidence.acceptSend(send.token, {
     acceptorName: "First Signer",
     ip: "203.0.113.1",
@@ -405,7 +405,7 @@ test("a double-submitted acceptance keeps the first signature, and writes no sec
 });
 
 test("an unsigned acceptance is refused, and a decline records no evidence", async () => {
-  const { send } = await sends.createSend(versionId, { email: "blank@mail.shadowpsa.com" });
+  const { send } = await sends.createSend(versionId, { email: "blank@mail.shadowpsa.com" }, "operator");
   const blank = await evidence.acceptSend(send.token, { acceptorName: "   ", ip: null, userAgent: null });
   assert.equal(blank.ok, false, "a typed signature is the signature");
   assert.equal(await prisma.acceptanceRecord.findUnique({ where: { sendId: send.id } }), null);
@@ -450,8 +450,8 @@ test("a bad token is refused everywhere, without revealing whether it exists", a
 });
 
 test("a delivery signal for someone else's send is never projected onto this one", async () => {
-  const mine = await sends.createSend(versionId, { email: "mine@mail.shadowpsa.com" });
-  const theirs = await sends.createSend(versionId, { email: "mine@mail.shadowpsa.com" });
+  const mine = await sends.createSend(versionId, { email: "mine@mail.shadowpsa.com" }, "operator");
+  const theirs = await sends.createSend(versionId, { email: "mine@mail.shadowpsa.com" }, "operator");
 
   // Same address, different send: the join is refJson.sendId, not the address.
   await fakeOutbound(theirs.send.id, "mine@mail.shadowpsa.com", [
@@ -485,8 +485,8 @@ test("the operator LIST projects every send's signals, not just the one being vi
   // off each send's own trail. Before SHA-4500 only the detail page
   // projected, so a recipient nobody had clicked into showed "—" in those
   // cells while the delivery log held the signals all along.
-  const quiet = await sends.createSend(versionId, { email: "list-quiet@mail.shadowpsa.com" });
-  const busy = await sends.createSend(versionId, { email: "list-busy@mail.shadowpsa.com" });
+  const quiet = await sends.createSend(versionId, { email: "list-quiet@mail.shadowpsa.com" }, "operator");
+  const busy = await sends.createSend(versionId, { email: "list-busy@mail.shadowpsa.com" }, "operator");
 
   await fakeOutbound(busy.send.id, "list-busy@mail.shadowpsa.com", [
     { type: "sent", source: "app", at: new Date("2026-11-27T10:00:00Z") },
