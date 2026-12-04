@@ -41,6 +41,15 @@ type Db = Prisma.TransactionClient;
  * would mark an agreement as refused by somebody who only asked for fewer
  * emails.
  *
+ * `send.letter_created` and `send.letter_status` (SHA-5899 / GH #54) are a
+ * printed letter about the same agreement. Neither reports a status change,
+ * and `send.letter_status` is emphatically not a `send.delivered`: Stannp's
+ * "delivered" is an envelope at an address, and `send.delivered` is this
+ * install's email reaching a mail server. A subscriber folding the two would
+ * record postal progress as email progress. Only LIVE letters produce these —
+ * a test-mode run writes a `SnailMailLetter` row and nothing else, so no
+ * webhook fires for one.
+ *
  * Asserted to cover SEND_EVENT_TYPES in tests/api/webhook-events.test.ts, so
  * a future send event type cannot reach the trail with no webhook to carry it.
  */
@@ -56,6 +65,8 @@ export const WEBHOOK_EVENT_TYPES = [
   "send.bounced",
   "send.reminder_sent",
   "send.reminder_stopped",
+  "send.letter_created",
+  "send.letter_status",
   "document.published",
 ] as const;
 

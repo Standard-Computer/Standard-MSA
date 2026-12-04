@@ -19,13 +19,51 @@ import { WEBHOOK_EVENT_TYPES } from "./webhooks";
 // spec module can publish the same limit the handler enforces.
 export const IDEMPOTENCY_KEY_MAX_LENGTH = 200;
 
+/**
+ * The structured postal address (SHA-5899 / GH #54), shared by the request
+ * fields and the Contact response so the two cannot describe it differently.
+ *
+ * A letter is addressed from these parts, because a print vendor addresses an
+ * envelope from separate lines and cannot parse one free-text blob. They sit
+ * BESIDE `address`, which is untouched — see its description above.
+ *
+ * `country` is documented as never defaulted here, which is the honest
+ * contract: this app will not invent a country to print on an envelope.
+ */
+const STRUCTURED_ADDRESS_FIELD_SCHEMAS = {
+  addressLine1: z.string().max(200).describe("Street address, line 1.").optional(),
+  addressLine2: z.string().max(200).describe("Street address, line 2.").optional(),
+  city: z.string().max(100).describe("City / town.").optional(),
+  state: z.string().max(100).describe("State or province.").optional(),
+  postalCode: z.string().max(20).describe("ZIP / postal code.").optional(),
+  country: z
+    .string()
+    .max(60)
+    .describe(
+      "Country as an ISO 3166-1 alpha-2 code, e.g. US. Stored upper-cased and NEVER defaulted " +
+        "or inferred: an omitted country stays unset rather than becoming one we guessed.",
+    )
+    .optional(),
+};
+
 export const CONTACT_FIELDS = {
   email: z.email().max(320).describe("Contact email address."),
   name: z.string().max(200).describe("Contact full name.").optional(),
   company: z.string().max(200).describe("Trading/company name.").optional(),
   legalName: z.string().max(200).describe("Legal entity name used in the contract.").optional(),
-  address: z.string().max(500).describe("Postal address.").optional(),
+  address: z
+    .string()
+    .max(500)
+    .describe(
+      "Postal address as one line of free text. Still the primary address field: it is what " +
+        "`{{client_address}}` prints, and the structured fields below never overwrite or " +
+        "reformat it.",
+    )
+    .optional(),
   phone: z.string().max(60).describe("Phone number.").optional(),
+  // SHA-5899 / GH #54. ADD-ONLY: a request that omits every one of these
+  // behaves exactly as it did before they existed.
+  ...STRUCTURED_ADDRESS_FIELD_SCHEMAS,
 };
 
 export const ContactCreateSchema = z
@@ -140,6 +178,18 @@ export const ContactSchema = z.object({
   legalName: z.string().nullable(),
   address: z.string().nullable(),
   phone: z.string().nullable(),
+  // SHA-5899 / GH #54. Returned as well as accepted: an endpoint that stores
+  // a field and will not show it back leaves "did that save?" unanswerable,
+  // and GH #54's pre-flight reads a contact's address before offering to
+  // print it. NULL is a real answer here — "not captured" — exactly as it is
+  // for `address` and `phone` above. Pinned against `serializeContact` in
+  // both directions in tests/api/openapi.test.ts.
+  addressLine1: z.string().nullable(),
+  addressLine2: z.string().nullable(),
+  city: z.string().nullable(),
+  state: z.string().nullable(),
+  postalCode: z.string().nullable(),
+  country: z.string().nullable(),
   createdAt: z.iso.datetime(),
 });
 
@@ -230,7 +280,11 @@ export const SendEventSchema = z.object({
         "the send's status not at all, it is not a second `sent`, and it does not count in " +
         "any Sent figure. `reminder_stopped` is the recipient asking for no more reminders " +
         "about this one send: also no status change, and NOT a `declined` — the agreement " +
-        "is still open and their link still works.",
+        "is still open and their link still works. `letter_created` and `letter_status` are " +
+        "a printed letter about the same agreement (only ever a LIVE one; a test run writes " +
+        "no event): no status change either, and `letter_status` is NOT a `delivered` — it " +
+        "carries the print vendor's own progress for an envelope, where `delivered` here " +
+        "means this install's email reached a mail server.",
     ),
   occurredAt: z.iso.datetime(),
   meta: z
