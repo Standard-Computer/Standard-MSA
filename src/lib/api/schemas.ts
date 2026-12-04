@@ -58,10 +58,21 @@ export const DocumentCreateSchema = z
         'URL slug, fixed at creation, e.g. "msa" or "hipaa-baa". Lowercase a-z, 0-9 and hyphens; must not start or end with a hyphen (enforced by the handler).',
       ),
     title: z.string().min(1).max(200).describe("Human title shown on /legal and in sends."),
+    // Stays free-form (SHA-5946 / GH #48 §B3): normalization belongs to
+    // `createDocument`, which both this endpoint and the /documents form go
+    // through, so the two cannot diverge on what a typed name stores.
     kind: z
       .string()
       .max(40)
-      .describe('Document kind, e.g. "msa" or "hipaa-baa" (free-form; default "msa").')
+      .describe(
+        'Document kind, e.g. "msa" or "hipaa-baa" (default "msa"). Free-form: whatever you send ' +
+          'is normalized to lowercase-kebab, so "Statement of Work" is stored as ' +
+          '"statement-of-work". A name that matches a known kind is stored as that kind ' +
+          '("Master Service Agreement" → "msa"). The literal "other" is rejected — send the ' +
+          "agreement's real name instead. At most 40 characters: a longer name is refused here " +
+          "rather than truncated, so send one that already fits (the /documents form accepts a " +
+          "longer typed name and shortens it to 40 for you).",
+      )
       .optional(),
   })
   .describe("Create a document (an empty shell — add a draft version to give it text).");
