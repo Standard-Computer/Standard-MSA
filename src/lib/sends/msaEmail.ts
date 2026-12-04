@@ -21,9 +21,24 @@ import { sendById } from "./sends";
 import { sendUrl } from "./tokens";
 
 /** The MSP's own name for the email's voice, falling back to the product. */
-function senderName(mspName: string | null): string {
+export function senderName(mspName: string | null): string {
   return mspName?.trim() || "your IT provider";
 }
+
+/**
+ * The "do not forward" warning — ONE sentence, shared by every email that
+ * carries a per-recipient signing link (reused by the reminder composer,
+ * SHA-5898 / GH #52).
+ *
+ * Exported rather than retyped, because this sentence is what makes the
+ * token's security model honest: the link IS the authorisation to sign, so a
+ * reminder that omitted or softened the warning would hand out the same
+ * authority with less of the explanation. Two copies is how one of them
+ * quietly stops saying "anyone holding it can accept on your behalf".
+ */
+export const DO_NOT_FORWARD_LINE =
+  "The link is unique to you. Please do not forward it — anyone holding it can read and " +
+  "accept this agreement on your behalf.";
 
 export type MsaEmailContent = { subject: string; text: string; html: string };
 
@@ -50,8 +65,7 @@ export function composeMsaEmail(input: {
     "Your personal copy is here:",
     input.url,
     "",
-    "The link is unique to you. Please do not forward it — anyone holding it",
-    "can read and accept this agreement on your behalf.",
+    DO_NOT_FORWARD_LINE,
     "",
     `— ${from}`,
   ].join("\n");
@@ -61,7 +75,7 @@ export function composeMsaEmail(input: {
     `<p>${escapeHtml(greeting)}</p>`,
     `<p>${escapeHtml(from)} has sent you a <strong>${escapeHtml(input.documentTitle)}</strong> to review and accept.</p>`,
     `<p><a href="${escapeHtml(input.url)}">Review and accept your ${escapeHtml(input.documentTitle)}</a></p>`,
-    "<p>The link is unique to you. Please do not forward it — anyone holding it can read and accept this agreement on your behalf.</p>",
+    `<p>${escapeHtml(DO_NOT_FORWARD_LINE)}</p>`,
     `<p>— ${escapeHtml(from)}</p>`,
     "</body></html>",
   ].join("");
