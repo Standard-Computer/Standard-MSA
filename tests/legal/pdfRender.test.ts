@@ -100,10 +100,16 @@ test("the rendered agreement text really is in the bytes, in order", async () =>
   // a different string from the document title; GH #47 renamed the starter
   // onto Sean's ruling, so it is no longer distinct from what `meta()`
   // prints on the cover and on its own it would pass even from an empty
-  // body. The four phrases below it are what now carry that evidence —
+  // body. The five phrases below it are what now carry that evidence —
   // every one is body-only prose the cover never prints — so the list still
   // proves the body reached the bytes. Keep at least one body-only phrase
   // here if this list is ever trimmed.
+  //
+  // "Standard Computer LLC" is the non-obvious one: `meta()` puts only
+  // `mspName: "Standard Computer"` on the cover, and the full legal name
+  // reaches the page through the body's token render, so it is body-only
+  // too. Confirmed by rendering this same cover with an EMPTY body: of the
+  // six, only "Master Service Agreement" survives.
   for (const phrase of [
     "Master Service Agreement",
     "Standard Computer LLC",
