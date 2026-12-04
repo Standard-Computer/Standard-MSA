@@ -145,6 +145,15 @@ export const POST = apiHandler(
       legalName: body.legalName,
       address: body.address,
       phone: body.phone,
+      // SHA-5899 / GH #54, add-only: omitting all six is the request this
+      // endpoint has always accepted, and `validateRecipientInput` still
+      // fails on nothing but the email.
+      addressLine1: body.addressLine1,
+      addressLine2: body.addressLine2,
+      city: body.city,
+      state: body.state,
+      postalCode: body.postalCode,
+      country: body.country,
     });
     if (!validation.ok) {
       throw new ApiError("validation_failed", validation.error, {

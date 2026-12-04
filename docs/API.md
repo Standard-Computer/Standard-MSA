@@ -98,6 +98,20 @@ Notes on `POST /sends`:
   imports under its own slug.
 - A **superseded** document cannot be sent: `documentSlug` naming one is a
   `conflict` 409 that names the agreement in force, and nothing is created.
+- A **structured postal address** is accepted alongside the free-text
+  `address`, on both `POST /sends` and `POST /contacts`:
+  `addressLine1`, `addressLine2`, `city`, `state`, `postalCode`, `country`.
+  All six are optional and add-only — a request that omits them behaves
+  exactly as it did before they existed, and they are returned on the
+  contact object so you can read back what was stored.
+
+  The free-text `address` is still the primary field: it is what
+  `{{client_address}}` prints, and the structured parts never overwrite or
+  reformat it. They fill `{{client_city}}`, `{{client_state}}` and
+  `{{client_zip}}`, and compose `{{client_address}}` only when no free text
+  was captured. `country` is an ISO 3166-1 alpha-2 code stored upper-cased
+  and **never defaulted or inferred** — an omitted country stays unset
+  rather than becoming one the install guessed.
   It stays readable at its own URL — see *One MSA in force at a time* below.
 - **`superseded`** on every send object answers the same question for a send
   that already exists: `true` once the agreement behind it has been replaced.
@@ -338,8 +352,25 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
 
 Event types mirror the send trail — `send.created`, `send.sent`,
 `send.delivered`, `send.opened`, `send.clicked`, `send.viewed`,
-`send.accepted`, `send.declined`, `send.bounced` — plus
-`document.published`. Omit `events` to receive everything.
+`send.accepted`, `send.declined`, `send.bounced`, `send.reminder_sent`,
+`send.reminder_stopped`, `send.letter_created`, `send.letter_status` — plus
+`document.published`. Omit `events` to receive everything. The live list is
+always the `event types:` sentence in `GET /openapi.json`, which is generated
+from the code.
+
+Four of those report **no status change**, and a subscriber that treated any
+of them as its nearest neighbour would record something false:
+
+- `send.reminder_sent` is a reminder *we* sent. Not a second `send.sent`.
+- `send.reminder_stopped` is the recipient asking for no more reminders about
+  one send. Not a `send.declined` — the agreement is open, their link works.
+- `send.letter_created` is a printed letter posted about the same agreement.
+  Not a `send.sent`.
+- `send.letter_status` carries the print vendor's own progress for an
+  envelope. Not a `send.delivered`, which here means this install's *email*
+  reached a mail server.
+
+Letters posted in **test mode** write no event and fire no webhook at all.
 
 Each delivery is a POST with the JSON payload
 `{ "event": "send.accepted", "occurredAt": "…", "send": { … } }` and

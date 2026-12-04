@@ -36,6 +36,16 @@ export const POST = apiHandler(
       legalName: body.legalName ?? "",
       address: body.address ?? "",
       phone: body.phone ?? "",
+      // SHA-5899 / GH #54. Add-only: every one of these omitted is the same
+      // "" the other optional fields use, and `upsertRecipient`'s merge treats
+      // "" as "declining to retype", so an existing contact's captured
+      // address survives a request that does not mention it.
+      addressLine1: body.addressLine1 ?? "",
+      addressLine2: body.addressLine2 ?? "",
+      city: body.city ?? "",
+      state: body.state ?? "",
+      postalCode: body.postalCode ?? "",
+      country: body.country ?? "",
     });
     return { status: 201, body: serializeContact(contact) };
   },
