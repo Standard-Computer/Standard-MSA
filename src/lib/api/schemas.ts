@@ -140,10 +140,13 @@ export const SendSchema = z.object({
   superseded: z
     .boolean()
     .describe(
-      "The agreement behind this send has been replaced, so documentUrl no longer offers a " +
-        "signing page and accept, decline and re-send are refused with 409 conflict. " +
-        "Derived from the document, not a status value, and reversible: republishing the " +
-        "document puts it back in force and restores its links. An acceptance recorded " +
+      "The agreement behind this send has been replaced. Derived and read-only: computed from " +
+        "the document, not a status value and not writable here. While true, documentUrl " +
+        "serves a replacement message naming the agreement in force instead of a signing " +
+        "page, and the recipient-facing accept and decline and the operator re-send all " +
+        "refuse. Creating a new send against a superseded document is the 409: POST /sends " +
+        "with a documentSlug naming one returns a conflict error. Reversible: republishing " +
+        "the document puts it back in force and restores its links. An acceptance recorded " +
         "before the supersede is untouched and still readable at documentUrl.",
     ),
   document: z.object({ slug: z.string(), title: z.string(), version: z.int() }),

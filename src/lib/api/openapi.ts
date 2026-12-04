@@ -191,6 +191,10 @@ export function buildOpenApiDocument(baseUrl: string): Record<string, unknown> {
           responses: {
             "201": jsonBody(ref("SendCreated"), "The send, including its unique documentUrl. Email delivery failure is reported in `delivery`, not as an error — the URL still works."),
             "404": jsonBody(ref("Error"), "Unknown contactId or documentSlug."),
+            "409": jsonBody(
+              ref("Error"),
+              "`documentSlug` names a superseded agreement, which is readable but not sendable. Nothing was created; `error.details[0].path` is `documentSlug` and the message names the agreement now in force. Send that one instead.",
+            ),
           },
         }),
       },

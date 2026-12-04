@@ -180,7 +180,8 @@ export async function publishDraftAction(formData: FormData): Promise<void> {
       ? `v${result.version.version} was already published.`
       : `v${result.version.version} is published and live at /legal/${slug}.` +
           (retired
-            ? ` “${retired.title}” is now superseded and no longer listed at /legal, but stays readable at /legal/${retired.slug}.`
+            ? ` “${retired.title}” is now superseded and no longer listed at /legal, but stays readable at /legal/${retired.slug}.` +
+              " Its unsigned signature links no longer work — those recipients now see a replacement message, and need a new send. Signatures already taken are unaffected."
             : "") +
           " Nobody was emailed — to tell prior recipients, use Sends → Update notices.",
   );

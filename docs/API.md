@@ -99,6 +99,15 @@ Notes on `POST /sends`:
 - A **superseded** document cannot be sent: `documentSlug` naming one is a
   `conflict` 409 that names the agreement in force, and nothing is created.
   It stays readable at its own URL — see *One MSA in force at a time* below.
+- **`superseded`** on every send object answers the same question for a send
+  that already exists: `true` once the agreement behind it has been replaced.
+  It is **derived** from the document's `retiredAt`, not a status value and
+  not a stored column, so it is **reversible** — publishing a new version of
+  the retired agreement puts it back in force and its links come back with
+  it. While it is `true`, `documentUrl` serves a replacement message instead
+  of a signing page and accept, decline and re-send refuse. An acceptance
+  recorded **before** the supersede is untouched: `acceptance` still reads,
+  and that recipient's link still shows the copy they signed.
 - A draft version is never sent — publishing is explicit
   (`POST /documents/{slug}/versions/{version}/publish`, optionally with
   `{"sendUpdateNotices": true}` to notify holders of older versions —
@@ -201,10 +210,15 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
 - Both doors that can **send** refuse a superseded agreement as well — this
   endpoint with the 409 above, and the `/sends/new` operator form with a
   refusal naming the same agreement in force. Both read it through the one
-  helper, so they cannot disagree about what is current. A send already
-  created against an agreement that was later superseded stays acceptable:
-  whether publishing a new MSA revokes outstanding offers of the old one is a
-  product decision, not a consequence of this rule.
+  helper, so they cannot disagree about what is current.
+- A send **already created** against an agreement that is later superseded
+  stops being acceptable. Its `documentUrl` keeps resolving, but serves a
+  replacement message naming the agreement now in force instead of a signing
+  page, and accept, decline and re-send all refuse. An `AcceptanceRecord`
+  taken **before** the supersede is untouched: that recipient's link keeps
+  working and keeps showing the copy they signed, which is the thing they
+  would cite in a dispute. The send object reports this as `superseded` —
+  see the notes on `POST /sends` above.
 
 ## Webhooks
 
