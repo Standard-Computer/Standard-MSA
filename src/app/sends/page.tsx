@@ -15,6 +15,7 @@ import {
 import { listNoticeCandidates } from "@/lib/sends/notices";
 import { projectDeliverySignalsForSends } from "@/lib/sends/projection";
 import { allSends, type SendWithTrail } from "@/lib/sends/sends";
+import { isVoidedLink } from "@/lib/sends/superseded";
 import { requireOperator } from "@/lib/auth/page";
 
 // Operator screen: the send funnel per document and per recipient (SHA-2959).
@@ -193,7 +194,27 @@ export default async function SendsPage({
                             <span className="text-slate-500"> · {send.recipient.fullName}</span>
                           ) : null}
                         </td>
-                        <td className="px-1.5 py-2">v{send.documentVersion.version}</td>
+                        {/* The document version, plus the derived void
+                            (SHA-5875, GH #45). A voided send STAYS on this
+                            screen — hiding it would make an operator's
+                            outstanding-signature list silently wrong — and
+                            the marker sits here, on the cell that already
+                            carries what was sent, deliberately NOT in
+                            Outcome: Outcome answers "how did the recipient
+                            end this", and a supersede is something the
+                            OPERATOR did. Not in Status either, which is the
+                            furthest point the send reached. */}
+                        <td className="px-1.5 py-2">
+                          v{send.documentVersion.version}
+                          {isVoidedLink(send) ? (
+                            <div
+                              className="font-medium text-amber-700"
+                              title="The agreement behind this send has been superseded, so its signature link no longer works. Re-sending it is refused."
+                            >
+                              Superseded
+                            </div>
+                          ) : null}
+                        </td>
                         <td className={`px-1.5 py-2 font-medium ${STATUS_CLASS[send.status] ?? "text-slate-700"}`}>
                           {sendStatusLabel(send.status)}
                         </td>

@@ -1,10 +1,13 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AcceptPanel } from "@/components/sends/AcceptPanel";
+import { activeConflict } from "@/lib/legal/authoring";
 import { embedCss } from "@/lib/legal/embedDocument";
 import { legalSettings } from "@/lib/legal/settings";
 import { renderSendDocument } from "@/lib/sends/render";
 import { sendByToken } from "@/lib/sends/sends";
+import { isVoidedLink, supersededLinkMessage } from "@/lib/sends/superseded";
 import { isSendTokenShape } from "@/lib/sends/tokens";
 import { acceptAction, declineAction } from "./actions";
 
@@ -32,7 +35,20 @@ export default async function RecipientMsaPage({
 
   const [rendered, settings] = await Promise.all([renderSendDocument(send), legalSettings()]);
   const accepted = send.acceptance !== null;
-  const declined = !accepted && send.status === "declined";
+  // The link is dead once the agreement has been superseded (SHA-5875 /
+  // GH #45) — but NOT for a recipient who already signed, whose copy is the
+  // thing they would cite in a dispute. `isVoidedLink` is that distinction,
+  // and it is the same predicate the accept and decline paths refuse on.
+  //
+  // Deliberately not notFound(): a 404 would throw away the very message
+  // Sean asked a stale link to show. The document body stays rendered too —
+  // a superseded agreement is still readable and citable, which is what #42
+  // shipped. Only signing dies.
+  const voided = isVoidedLink(send);
+  const inForce = voided ? await activeConflict(send.documentVersion.document) : null;
+  // A declined send can also be voided, and then the "you can still accept
+  // it below" half of this notice is false — there is no below.
+  const declined = !accepted && !voided && send.status === "declined";
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
@@ -75,9 +91,26 @@ export default async function RecipientMsaPage({
         </div>
       ) : null}
 
+      {voided ? (
+        <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-medium">{supersededLinkMessage(send, inForce)}</p>
+          <p className="mt-1">
+            Nothing has been agreed to. The text below is kept for reference only — to sign
+            the current agreement, ask your contact for a new link.
+          </p>
+          {inForce ? (
+            <p className="mt-2">
+              <Link href={`/legal/${inForce.slug}`} className="font-medium underline">
+                Read “{inForce.title}”
+              </Link>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <div dangerouslySetInnerHTML={{ __html: rendered.html }} />
 
-      {accepted ? null : (
+      {accepted || voided ? null : (
         <AcceptPanel
           token={send.token}
           documentTitle={rendered.title}
@@ -87,8 +120,11 @@ export default async function RecipientMsaPage({
       )}
 
       <p className="mt-10 border-t border-slate-200 pt-4 text-xs text-slate-500">
-        This link is unique to you. Please do not forward it — anyone holding it can read and
-        accept this agreement on your behalf.
+        {/* "can accept on your behalf" is no longer true once the link is
+            void, and the notice above has just said so. */}
+        {voided
+          ? "This link is unique to you. Please do not forward it."
+          : "This link is unique to you. Please do not forward it — anyone holding it can read and accept this agreement on your behalf."}
       </p>
     </main>
   );

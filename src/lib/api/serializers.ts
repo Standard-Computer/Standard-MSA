@@ -6,6 +6,7 @@
 // never imports the persistence layer.
 
 import { elideBulkyMeta } from "@/lib/sends/lifecycle";
+import { isSupersededSend } from "@/lib/sends/superseded";
 import { sendUrl } from "@/lib/sends/tokens";
 
 export function apiBaseUrl(req?: Request): string {
@@ -57,7 +58,10 @@ export type SendRow = {
   sentAt: Date | null;
   acceptedAt: Date | null;
   recipient: ContactRow;
-  documentVersion: { version: number; document: { slug: string; title: string } };
+  documentVersion: {
+    version: number;
+    document: { slug: string; title: string; retiredAt: Date | null };
+  };
   acceptance: { acceptedAt: Date; acceptorName: string | null } | null;
 };
 
@@ -67,6 +71,22 @@ export function serializeSend(send: SendRow, baseUrl: string) {
     status: send.status,
     /** The unique per-recipient URL — the reason a calling tool exists. */
     documentUrl: sendUrl(baseUrl, send.token),
+    /**
+     * The agreement behind this send has been replaced, so `documentUrl` no
+     * longer offers a signing page (SHA-5875 / GH #45).
+     *
+     * Derived, read-only and add-only. It is deliberately NOT a `status`
+     * value: `status` is a monotonic cache of the append-only event trail,
+     * and this is reversible — republishing the document puts it back in
+     * force and clears this. So an integration that switched on `status`
+     * keeps working, and one that wants to know whether a signature is still
+     * obtainable reads this instead of guessing.
+     *
+     * The DOCUMENT fact, not "the link is dead": combined with `acceptance`
+     * it answers both questions, and a send that was accepted before the
+     * supersede still has a working link to the copy that was signed.
+     */
+    superseded: isSupersededSend(send),
     document: {
       slug: send.documentVersion.document.slug,
       title: send.documentVersion.document.title,

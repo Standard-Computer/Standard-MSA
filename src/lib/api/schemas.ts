@@ -137,6 +137,15 @@ export const SendSchema = z.object({
   id: z.int(),
   status: SendStatusSchema,
   documentUrl: z.url().describe("The unique per-recipient URL for this agreement."),
+  superseded: z
+    .boolean()
+    .describe(
+      "The agreement behind this send has been replaced, so documentUrl no longer offers a " +
+        "signing page and accept, decline and re-send are refused with 409 conflict. " +
+        "Derived from the document, not a status value, and reversible: republishing the " +
+        "document puts it back in force and restores its links. An acceptance recorded " +
+        "before the supersede is untouched and still readable at documentUrl.",
+    ),
   document: z.object({ slug: z.string(), title: z.string(), version: z.int() }),
   contact: ContactSchema,
   createdAt: z.iso.datetime(),

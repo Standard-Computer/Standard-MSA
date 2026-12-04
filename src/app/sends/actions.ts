@@ -6,9 +6,11 @@
 
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { supersededLinkRefusal } from "@/lib/sends/evidence";
 import { validateRecipientInput, type RecipientInput } from "@/lib/sends/fields";
 import { dispatchSend } from "@/lib/sends/msaEmail";
 import { createSend, sendById } from "@/lib/sends/sends";
+import { isSupersededSend } from "@/lib/sends/superseded";
 import { activeConflict } from "@/lib/legal/authoring";
 import { requireOperator } from "@/lib/auth/page";
 
@@ -100,7 +102,17 @@ export async function createAndSendAction(formData: FormData): Promise<void> {
   finish(`/sends/${send.id}`, true, `Sent to ${send.recipient.email}.`);
 }
 
-/** Re-send the same unique URL to the same recipient. */
+/**
+ * Re-send the same unique URL to the same recipient.
+ *
+ * Refused once the agreement has been superseded (SHA-5875 / GH #45): that
+ * URL no longer offers a signing page, so mailing it again would mail an
+ * invitation to sign a replaced agreement. The predicate is the shared one
+ * and not `retiredAt !== null` spelled out again here; `isSupersededSend` and
+ * not `isVoidedLink`, because the email this sends is the "please sign" mail
+ * whichever way the send ended, so an already-signed one is no reason to mail
+ * it.
+ */
 export async function resendAction(formData: FormData): Promise<void> {
   await requireOperator("/sends");
   const sendId = Number(String(formData.get("sendId") ?? ""));
@@ -110,6 +122,9 @@ export async function resendAction(formData: FormData): Promise<void> {
   const send = await sendById(sendId);
   if (!send) {
     finish("/sends", false, "Unknown send.");
+  }
+  if (isSupersededSend(send)) {
+    finish(`/sends/${sendId}`, false, await supersededLinkRefusal(send));
   }
   const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
   const dispatched = await dispatchSend(send, identity?.name ?? null);
