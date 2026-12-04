@@ -42,7 +42,9 @@ export default async function LegalVersionPage({
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
-      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
+      {/* Pinned light: a page on the app's white body, not the frame on a
+          host site (SHA-5892 / GH #49). */}
+      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor, { palette: "light" }) }} />
       <p className="text-sm">
         <Link href={`/legal/${doc.slug}`} className="text-blue-700">
           {/* "Current version" is a lie once the agreement has been

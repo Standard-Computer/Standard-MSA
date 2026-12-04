@@ -53,8 +53,15 @@ export default async function RecipientMsaPage({
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
       {/* The same sm-l-* stylesheet the public /legal pages and the embed use,
-          so the recipient's copy and the public copy look identical. */}
-      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
+          so the recipient's copy and the public copy look identical.
+
+          PINNED LIGHT (SHA-5892 / GH #49). This page is not the embed frame:
+          it sits on the root layout's `bg-white` body, which no rule in this
+          stylesheet can repaint. In the auto form a recipient whose phone was
+          in dark mode got the dark palette's #e2e8f0 text on that white
+          surface — 1.23:1 — before and after signing. The agreement a client
+          is asked to sign does not take its colours from their OS. */}
+      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor, { palette: "light" }) }} />
 
       {msg ? (
         <div

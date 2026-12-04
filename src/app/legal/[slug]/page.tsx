@@ -41,8 +41,10 @@ export default async function LegalDocumentPage({
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
       {/* The sm-l-* stylesheet the markdown renderer targets — the same CSS
-          the frame ships, so one look everywhere. */}
-      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
+          the frame ships, so one look everywhere. Pinned light because this
+          is a page on the app's white body, not the frame on a host site
+          (SHA-5892 / GH #49). */}
+      <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor, { palette: "light" }) }} />
       <p className="text-sm">
         <Link href="/legal" className="text-blue-700">
           ← All agreements
