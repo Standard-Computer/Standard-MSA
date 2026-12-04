@@ -25,6 +25,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 import {
   reminderDueDay,
@@ -303,6 +304,30 @@ test("the due day is UTC, and does not move with the host's timezone", () => {
   assert.equal(reminderDueDay(new Date("2026-12-10T23:30:00.000Z")), "Dec 10");
   assert.equal(reminderDueDay(new Date("2026-01-01T00:00:00.000Z")), "Jan 1");
   assert.equal(reminderDueDay(new Date("2026-12-31T23:59:59.000Z")), "Dec 31");
+});
+
+test("...and that is proved in a process whose timezone is NOT UTC", () => {
+  // Measured, because the arm above cannot prove it. CI and this box both run
+  // on UTC, where `getMonth()`/`getDate()` are byte-identical to
+  // `getUTCMonth()`/`getUTCDate()` — so swapping the four accessors is an
+  // EQUIVALENT MUTANT under that clock and every assertion above stays green.
+  // The only way to tell them apart is a process with a different TZ, and
+  // Node reads TZ once at start-up. Hence a child.
+  const script =
+    'import("./src/lib/sends/reminders/indicator.ts").then((m) => {' +
+    'process.stdout.write(Intl.DateTimeFormat().resolvedOptions().timeZone + "|" + ' +
+    'm.reminderDueDay(new Date("2026-12-10T23:30:00.000Z")));});';
+  const out = execFileSync(process.execPath, ["--import", "tsx", "-e", script], {
+    cwd: process.cwd(),
+    env: { ...process.env, TZ: "Asia/Tokyo" },
+    encoding: "utf8",
+  });
+  const [zone, day] = out.split("|");
+  // Without this the arm would be vacuous on a host whose ICU data cannot
+  // resolve the zone: it would silently fall back to UTC and pass for the
+  // wrong reason.
+  assert.equal(zone, "Asia/Tokyo", `the child did not take the timezone: ${out}`);
+  assert.equal(day, "Dec 10", "23:30 UTC on the 10th is the 11th in Tokyo");
 });
 
 test("day offsets are 24-hour multiples, not calendar days", () => {

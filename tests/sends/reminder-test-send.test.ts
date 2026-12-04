@@ -384,6 +384,60 @@ test("the two rewrites fail in DIFFERENT ways, and only one of them is caught", 
   );
 });
 
+test("the forbid list is load-bearing: a token reaching the body another way refuses", async () => {
+  // Measured, because `forbid: [send.token]` is otherwise an UNTESTED
+  // ARGUMENT: with both rewrites in place no token survives, so emptying the
+  // list changes nothing and every arm above stays green. The backstop exists
+  // for a composer that mentions the token a way a substring rewrite does not
+  // cover — #51's header says so — and this is that case, reached through
+  // data rather than through a planted composer.
+  //
+  // The DOCUMENT TITLE goes into the reminder's subject and both body parts
+  // verbatim (`composeReminderEmail`), and no rewrite touches it. So a title
+  // carrying the send's own token is a real path from a stored string to the
+  // outbound message, and `draftReminderTestSend` must refuse rather than mail
+  // it.
+  const send = await newSend();
+  const titled = await prisma.legalDocument.create({
+    data: { slug: `leaky-${send.id}`, title: `MSA ${send.token}`, kind: "msa" },
+  });
+  const version = await prisma.legalDocumentVersion.create({
+    data: {
+      documentId: titled.id,
+      version: 1,
+      bodyMarkdown: "## 1. Term",
+      publishedAt: new Date("2026-11-01T00:00:00Z"),
+    },
+  });
+  await prisma.send.update({ where: { id: send.id }, data: { documentVersionId: version.id } });
+  const leaky = await sends.sendById(send.id);
+  assert.ok(leaky);
+  assert.ok(
+    leaky.documentVersion.document.title.includes(send.token),
+    "the fixture really does carry the token somewhere no rewrite looks",
+  );
+
+  const composed = await testReminder.draftReminderTestSend({
+    send: leaky,
+    mspName: "Northwind Managed IT",
+    baseUrl: BASE_URL,
+  });
+  assert.equal(composed.ok, false, "a surviving token must be a refusal, not a mail");
+  assert.match(
+    composed.ok ? "" : composed.error,
+    /still contained the recipient's own signing credential/,
+  );
+
+  // ...and the ACTION mails nothing, so the refusal is not merely a value the
+  // screen could ignore.
+  const target = await postTestReminder([
+    ["sendId", String(send.id)],
+    ["testTo", "operator@example.test"],
+  ]);
+  assert.equal(target.searchParams.get("ok"), "0");
+  assert.equal(await prisma.emailOutbound.count(), 0);
+});
+
 // ── What the operator reads ────────────────────────────────────────────────
 
 test("the test carries the [TEST] prefix, the banner, and the real wording", async () => {

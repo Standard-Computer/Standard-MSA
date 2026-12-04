@@ -167,17 +167,42 @@ function redirectTarget(thrown: unknown): string {
   return parts[2] ?? "";
 }
 
-/** Run the toggle action the way a form post does, and return its ?msg=. */
-async function post(fields: [string, string][]): Promise<string> {
+/** Run the toggle action the way a form post does, and return where it went. */
+async function postTo(fields: [string, string][]): Promise<URL> {
   const form = new FormData();
   for (const [name, value] of fields) form.append(name, value);
   try {
     await sendsActions.toggleRemindersAction(form);
   } catch (thrown) {
-    const target = redirectTarget(thrown);
-    return new URL(target, "https://msa.example.com").searchParams.get("msg") ?? "";
+    return new URL(redirectTarget(thrown), "https://msa.example.com");
   }
   assert.fail("the action returned without redirecting");
+}
+
+/**
+ * A REFUSAL's message, asserting the `?ok=` flag is 0 on the way past.
+ *
+ * Not a convenience: the lane's screens colour the banner off that flag —
+ * green border for `ok=1`, red for `ok=0` — so a refusal that redirected with
+ * `ok=1` would render "Nothing has been done" in a success box. The message
+ * would still be right and the operator would read it as confirmation.
+ * Asserting the text alone is what let that mutant survive.
+ */
+async function refusal(fields: [string, string][]): Promise<string> {
+  const target = await postTo(fields);
+  assert.equal(
+    target.searchParams.get("ok"),
+    "0",
+    `a refusal must redirect with ok=0, not a green banner: ${target.search}`,
+  );
+  return target.searchParams.get("msg") ?? "";
+}
+
+/** A SUCCESS's message, asserting `ok=1`. Its twin, for the same reason. */
+async function success(fields: [string, string][]): Promise<string> {
+  const target = await postTo(fields);
+  assert.equal(target.searchParams.get("ok"), "1", `expected ok=1: ${target.search}`);
+  return target.searchParams.get("msg") ?? "";
 }
 
 /** The confirm screen, rendered for a selection. */
@@ -338,7 +363,7 @@ test("the selected rows: eligible ones are enabled, the rest are reported", asyn
   assert.ok(screen.buttonTypes.includes("submit"), "there is something to confirm");
   assert.equal(await on(eligible), false, "rendering the confirm screen writes nothing");
 
-  const message = await post([mode("enable"), ...selection]);
+  const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 2 sends/);
   assert.match(message, /skipped 4/);
   assert.equal(await on(eligible), true);
@@ -373,7 +398,7 @@ test("disabling skips nothing, and leaves every unsent step unspent", async () =
   assert.ok(!/\d+ skipped \(/.test(screen.text), "nothing is skipped when turning off");
   assert.match(screen.text, /not the same as stopping them/);
 
-  const message = await post([mode("disable"), ...selection]);
+  const message = await success([mode("disable"), ...selection]);
   assert.match(message, /Reminders off for 3 sends/);
   for (const id of [signed, superseded, plain]) {
     assert.equal(await on(id), false);
@@ -397,7 +422,7 @@ test("a row already in the requested state is “already”, not “skipped”",
   assert.match(screen.text, /2 sends selected: 1 will have reminders turned on, 1 already on/);
   assert.ok(!/\d+ skipped \(/.test(screen.text), "already-on is agreement, not refusal");
 
-  const message = await post([mode("enable"), ...ids(already, fresh)]);
+  const message = await success([mode("enable"), ...ids(already, fresh)]);
   assert.match(message, /Reminders on for 1 send · 1 already on/);
   assert.equal(await on(fresh), true);
   // And the already-on row's TIMESTAMP did not move. The sweep orders its
@@ -418,7 +443,7 @@ test("a selection of nothing but ineligible rows offers no button at all", async
   assert.ok(!screen.buttonTypes.includes("submit"), "there must be no submit button");
   // A missing button is not a gate, so the action is driven anyway and has to
   // refuse by itself — it is a POST endpoint on its page's path.
-  await post([mode("enable"), ...ids(signed)]);
+  await success([mode("enable"), ...ids(signed)]);
   assert.equal(await on(signed), false);
 });
 
@@ -448,7 +473,7 @@ test("the filter scope enables every matching send across every page", async () 
     [[selectionForm.SELECT_ALL_MATCHING_PARAM, "3"], ["sent", "true"]],
   );
 
-  const message = await post([mode("enable"), ...selection]);
+  const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 3 sends/);
   for (const id of sent) assert.equal(await on(id), true);
   assert.equal(await on(unsent), false, "the filter did not match it");
@@ -468,7 +493,7 @@ test("the count-moved refusal: in both directions, with nothing written", async 
 
   // UP: a third matching send appears between the render and the submit.
   const third = await sentSend("c@example.test");
-  const up = await post([mode("enable"), ...selection]);
+  const up = await refusal([mode("enable"), ...selection]);
   assert.match(up, /The list changed while this was open/);
   assert.match(up, /you selected all 2 sends matching this filter, and 3 match now/i);
   assert.match(up, /Nothing has been done/);
@@ -483,7 +508,7 @@ test("the count-moved refusal: in both directions, with nothing written", async 
   const screen = await confirm([mode("enable"), ...four]);
   assert.match(screen.text, /you selected all 4 sends matching this filter, and 3 match now/i);
   assert.ok(!screen.buttonTypes.includes("submit"));
-  const down = await post([mode("enable"), ...four]);
+  const down = await refusal([mode("enable"), ...four]);
   assert.match(down, /and 3 match now/);
   for (const id of [first, second, third]) assert.equal(await on(id), false);
   assert.equal(await ledgerRows(), 0);
@@ -509,7 +534,7 @@ test("all eligible reaches rows the operator's own filter excluded", async () =>
     [selectionForm.SELECT_ALL_MATCHING_PARAM, String(eligible)],
     ...enableFor.ELIGIBLE_REMINDER_FILTERS.map((key) => [key, "true"] as [string, string]),
   ];
-  const message = await post([mode("enable"), ...selection]);
+  const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 2 sends/);
   assert.equal(await on(dental), true);
   assert.equal(await on(other), true, "a send outside any filter the operator typed");
@@ -538,7 +563,7 @@ test("all eligible still SHOWS the declined and superseded rows it skips", async
   assert.match(screen.text, /declined: 1/);
   assert.match(screen.text, /superseded: 1/);
 
-  await post([mode("enable"), ...selection]);
+  await success([mode("enable"), ...selection]);
   assert.equal(await on(plain), true);
   assert.equal(await on(declined), false);
   assert.equal(await on(superseded), false);
@@ -559,7 +584,7 @@ test("a send signed between the confirm screen and the button is skipped", async
     data: { sendId: later, acceptedAt: new Date("2026-12-02T09:00:00Z"), acceptorName: "Dana" },
   });
 
-  const message = await post([mode("enable"), ...selection]);
+  const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 1 send · skipped 1/);
   assert.equal(await on(first), true);
   assert.equal(await on(later), false, "re-read at apply time, not trusted from the screen");
@@ -590,14 +615,14 @@ test("a document retired between the screen and the button is skipped", async ()
     where: { id: live.id },
     data: { retiredAt: new Date("2026-12-03T00:00:00Z") },
   });
-  const message = await post([mode("enable"), ...ids(send)]);
+  const message = await success([mode("enable"), ...ids(send)]);
   assert.match(message, /skipped 1/);
   assert.equal(await on(send), false);
 
   // ...and back. Re-publishing clears `retiredAt`, and the same selection now
   // goes through — the structural proof that nothing cached the verdict.
   await prisma.legalDocument.update({ where: { id: live.id }, data: { retiredAt: null } });
-  assert.match(await post([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
+  assert.match(await success([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
   assert.equal(await on(send), true);
 });
 
@@ -610,11 +635,11 @@ test("a link that does not say which direction is refused, not defaulted", async
   assert.ok(!screen.buttonTypes.includes("submit"));
   // Neither does the action default it. "Enable" would be the obvious guess
   // and it is the one that mails people.
-  assert.match(await post(ids(send)), /does not say whether to turn reminders on or off/);
+  assert.match(await refusal(ids(send)), /does not say whether to turn reminders on or off/);
   assert.equal(await on(send), false);
   // An unrecognised direction is refused too, rather than falling through.
   assert.match(
-    await post([[selectionForm.REMINDER_MODE_PARAM, "ENABLE"], ...ids(send)]),
+    await refusal([[selectionForm.REMINDER_MODE_PARAM, "ENABLE"], ...ids(send)]),
     /does not say whether/,
   );
   assert.equal(await on(send), false);
@@ -622,13 +647,13 @@ test("a link that does not say which direction is refused, not defaulted", async
 
 test("an empty selection is refused by the shared gate", async () => {
   await sentSend("a@example.test");
-  const message = await post([mode("enable")]);
+  const message = await refusal([mode("enable")]);
   assert.match(message, /Nothing was selected/);
 });
 
 test("more ids than a page can hold is refused, not truncated", async () => {
   const many = Array.from({ length: 51 }, (_, i) => i + 1);
-  const message = await post([mode("enable"), ...ids(...many)]);
+  const message = await refusal([mode("enable"), ...ids(...many)]);
   assert.match(message, /51 sends were listed individually/);
   assert.match(message, /Select all sends that match this filter/);
 });
@@ -676,7 +701,7 @@ test("the confirm screen says whether the master switch will actually send", asy
   // switch, and blocking on it would force the one order that risks a
   // surprise email.
   await policyMod.updateReminderPolicy({ enabled: false });
-  assert.match(await post([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
+  assert.match(await success([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
   assert.equal(await on(send), true);
 });
 
@@ -734,7 +759,7 @@ test("a bounced send is still eligible — that is a fire-time fact, and fixable
   // problem.
   const id = await sentSend("bounced@example.test");
   await sends.appendSendEvent(id, { type: "bounced" });
-  const message = await post([mode("enable"), ...ids(id)]);
+  const message = await success([mode("enable"), ...ids(id)]);
   assert.match(message, /Reminders on for 1 send/);
   assert.equal(await on(id), true);
 });

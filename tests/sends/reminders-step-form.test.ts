@@ -78,6 +78,20 @@ test("a non-numeric day becomes NaN so the validator can say “whole number”"
 
   // A fraction is also not a whole number of days, and reaches the same code.
   assert.deepEqual(codes(parseProposedSteps(["3.5"], ["email"])), ["not_integer"]);
+
+  // The forms only the REGEX catches — measured, because a bare `Number()`
+  // produces the same NaN for "tjree" and "3.5" above, so without these the
+  // regex is an untested branch. `<input type="number">` really does accept
+  // exponent notation, so "3e2" is a shape a browser can submit, and
+  // `Number("0x10")` is 16. Both are refused rather than read as day 300 and
+  // day 16: a schedule the operator did not type is worse than one they have
+  // to retype, because every rung is an email to somebody.
+  assert.deepEqual(codes(parseProposedSteps(["3e2"], ["email"])), ["not_integer"]);
+  assert.deepEqual(codes(parseProposedSteps(["0x10"], ["email"])), ["not_integer"]);
+  assert.deepEqual(codes(parseProposedSteps(["1e1"], ["email"])), ["not_integer"]);
+  // And `Infinity`, which `Number()` also accepts and which would otherwise
+  // be a day that never comes.
+  assert.deepEqual(codes(parseProposedSteps(["Infinity"], ["email"])), ["not_integer"]);
   // A NEGATIVE day parses as a number and is refused as too soon, not as a
   // typo: "-3" is a thing somebody meant, and `too_soon` is the honest answer.
   assert.deepEqual(codes(parseProposedSteps(["-3"], ["email"])), ["too_soon"]);
