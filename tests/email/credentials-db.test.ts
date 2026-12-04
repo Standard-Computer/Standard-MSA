@@ -361,9 +361,39 @@ test("presence for the UI carries a last-4 and a date, never a value or a length
   assert.ok(smtp2go?.savedAt instanceof Date);
   // A secret too short to hint at gets no hint rather than most of itself.
   assert.equal(presence.find((p) => p.provider === "smtp")?.last4, "");
-  const serialised = JSON.stringify(presence);
+
+  // "Never a length" is asserted against the real field list first, the way the
+  // audit test above does it. A needle sweep of the serialised blob cannot tell
+  // a leaked length from a coincidence, and it cannot see a length hidden in a
+  // field shaped differently from the needle; pinning the field list means a
+  // new field on this shape fails here before the sweep is even reached.
+  for (const row of presence) {
+    assert.deepEqual(Object.keys(row).sort(), ["last4", "provider", "savedAt"]);
+  }
+
+  // `savedAt` is held out of the needle sweep below because it is a clock, and
+  // `String(STORED_KEY.length)` is the two-character needle "32". "32" occurs
+  // in 188620 of the 3600000 ms-resolution instants in any hour — 5.2394%, one
+  // run in 19 — via seconds == 32, minutes == 32, or a millisecond field
+  // containing "32"; the hour field (00-23) and the ':'/'.' separators
+  // contribute none. So the old whole-blob sweep failed about one CI run in 19
+  // on code that leaked nothing, and from 2032-01-01 it would have failed every
+  // run, because the year itself carries "32".
+  //
+  // Holding it out costs no coverage: the field list above pins that `savedAt`
+  // is the only clock in the shape, and the `instanceof Date` assertion above
+  // pins that it is a Date rather than a number smuggled in under that name.
+  const serialised = JSON.stringify(presence, (key, value) =>
+    key === "savedAt" ? undefined : value,
+  );
   assert.ok(!serialised.includes(STORED_KEY));
   assert.ok(!serialised.includes(String(STORED_KEY.length)));
+  // And the hold-out has to actually happen: if the replacer above is dropped,
+  // the flake comes back, so fail now rather than one run in 19 from now.
+  assert.ok(
+    !/\d{4}-\d{2}-\d{2}T/.test(serialised),
+    "the needle sweep must not be run over a clock",
+  );
 });
 
 test("storedSecretValues feeds redaction and never throws", async () => {
