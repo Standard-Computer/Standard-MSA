@@ -672,3 +672,36 @@ test("over the hourly limit the screen says so and offers no button", async () =
     restore();
   }
 });
+
+/** The rendered side of #52's separate `Reminded` figure, on the one screen
+ *  the harness can actually see it. The list page's copy sits inside
+ *  <FunnelRow>, and `walkTree` never invokes function components, so no text
+ *  assertion reaches it there — the same blind spot the eight rungs sit in.
+ *  On `/sends/[id]` the block is inline in the returned tree, so that excuse
+ *  does not apply, and this is where Part B's unpinned-figure mistake could
+ *  otherwise repeat: the whole block could be deleted with a green suite.
+ */
+async function renderDetail(id: number | string) {
+  return collect(
+    await detailPage.default({
+      params: Promise.resolve({ id: String(id) }),
+      searchParams: Promise.resolve({}),
+    }),
+  );
+}
+
+test("/sends/[id] renders the Reminded figure — the count, not just the label", async () => {
+  const nagged = await seed("nagged@example.test", {
+    events: ["sent", "reminder_sent", "reminder_sent", "reminder_sent"],
+  });
+  const quiet = await seed("quiet@example.test", { events: ["sent"] });
+
+  // Asserting the LABEL alone would be vacuous against the mutation that
+  // matters: zeroing the count keeps `Reminded` on screen and loses the
+  // answer. So the number is part of the assertion.
+  assert.match((await renderDetail(nagged)).text, /Reminded 3/);
+
+  // And it is read off the trail rather than being a constant: the same
+  // screen over a send nobody chased reads 0, next to the same label.
+  assert.match((await renderDetail(quiet)).text, /Reminded 0/);
+});

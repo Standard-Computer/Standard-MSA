@@ -246,9 +246,13 @@ export function funnelFor(sends: readonly { events: readonly { type: string }[] 
 //
 //   - NOT as `Sent` is why `reminder_sent` is absent from FUNNEL_STAGES and
 //     maps to a null status above. A nag is something WE did; counting it as
-//     a rung would inflate Sent and make a nagged send read as fresh. Two
-//     tests pin that absence (tests/sends/lifecycle.test.ts,
-//     tests/sends/reminder-stop-db.test.ts) and they stay pinned.
+//     a rung would inflate Sent and make a nagged send read as fresh. Both
+//     pins for that absence live in ONE file: the null status at
+//     tests/sends/lifecycle.test.ts:63, the FUNNEL_STAGES absence at :106.
+//     Trim that file and this property has no guard left — do not read this
+//     comment as redundant coverage. (An earlier revision of it also named
+//     tests/sends/reminder-stop-db.test.ts. That file pins `reminder_stopped`,
+//     a different event type, and contains no occurrence of `reminder_sent`.)
 //   - SEPARATE figure is this. The rungs answer "how far did the recipient
 //     get", under a heading that says `Stages reached`; a reminder is not a
 //     stage anybody reached, so it cannot be rendered by that loop without
