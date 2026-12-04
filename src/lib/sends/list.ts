@@ -47,7 +47,9 @@ import {
   type SendFilterContext,
   type SendFilterKey,
   type SendListQuery,
+  type SendListScope,
 } from "./filters";
+import { NO_SEND_LIST_ORDER, noSendListWhere } from "./noSend";
 import { projectDeliverySignalsForSends, refSendId } from "./projection";
 import { allSendsWhere, type SendWithTrail } from "./sends";
 
@@ -197,4 +199,95 @@ export async function loadSendList(requested: SendListQuery): Promise<SendListRe
     counts,
     pageFunnel: funnelFor(sends),
   };
+}
+
+// ── The second subject: recipients with no send (GH #50 §6) ─────────────────
+
+/**
+ * How many sends match a scope with NO status chip applied.
+ *
+ * The number on the screen's "Sends" subject tab. Deliberately chip-free:
+ * the tab is a subject switch, not a filter, so it has to mean the same thing
+ * from either subject — and a chip has no counterpart on the other side to
+ * compare against. The screen says so in the tab's title attribute.
+ *
+ * Needs no `SendFilterContext`, because a chip-free query asks no question
+ * that requires the delivery-failure set resolved.
+ */
+export async function countSendsForScope(scope: SendListScope): Promise<number> {
+  return prisma.send.count({
+    where: sendListWhere({ ...scope, filters: [], documentSlug: null }, { deliveryFailedIds: new Set() }),
+  });
+}
+
+/** One row of the "No send yet" list. */
+export type NoSendRow = {
+  id: number;
+  email: string;
+  fullName: string | null;
+  companyName: string | null;
+  createdAt: Date;
+};
+
+export type NoSendListResult = {
+  /** The scope as applied — `page` clamped into range. */
+  query: SendListScope;
+  rows: NoSendRow[];
+  /** Recipients matching the whole scope, across every page. */
+  total: number;
+  pageCount: number;
+};
+
+/**
+ * The five columns a "No send yet" row shows. Narrow on purpose: there is no
+ * trail to load and no delivery to project, which is the whole point of the
+ * subject, and `select`ing the recipient's address and phone would put
+ * contact details on a screen that has no use for them.
+ */
+const NO_SEND_SELECT = {
+  id: true,
+  email: true,
+  fullName: true,
+  companyName: true,
+  createdAt: true,
+} as const;
+
+/**
+ * How many recipients have no send at all, under a scope.
+ *
+ * Its own count, separate from the loader, because the /sends screen shows it
+ * on the subject tab WHILE displaying the other subject — "No send yet (3)"
+ * is how an operator learns the list exists at all, which is the half of
+ * Sean's complaint a hidden tab would not fix.
+ */
+export async function countNoSendRecipients(scope: SendListScope): Promise<number> {
+  return prisma.recipient.count({ where: noSendListWhere(scope) });
+}
+
+/**
+ * Load one page of the "No send yet" list.
+ *
+ * Simpler than `loadSendList` by exactly the things this subject does not
+ * have: no chip counts (no chip is answerable about a row with no send), and
+ * no backstop projection (projection writes email signals onto a SEND's
+ * trail, and these recipients have none). The paging, the clamp and the
+ * ordering are deliberately the same, so the two lists behave alike where
+ * they overlap.
+ */
+export async function loadNoSendList(requested: SendListScope): Promise<NoSendListResult> {
+  const where = noSendListWhere(requested);
+  const total = await prisma.recipient.count({ where });
+  const pageCount = Math.max(1, Math.ceil(total / SEND_PAGE_SIZE));
+  // Clamped rather than served empty, for the reason `loadSendList` clamps:
+  // narrowing the search while on page 4 would otherwise land the operator on
+  // a blank screen whose only way out is editing the URL.
+  const page = Math.min(requested.page, pageCount);
+  const rows = await prisma.recipient.findMany({
+    where,
+    select: NO_SEND_SELECT,
+    orderBy: NO_SEND_LIST_ORDER,
+    skip: (page - 1) * SEND_PAGE_SIZE,
+    take: SEND_PAGE_SIZE,
+  });
+  return { query: { ...requested, page }, rows, total, pageCount };
 }

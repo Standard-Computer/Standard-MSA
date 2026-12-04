@@ -31,11 +31,14 @@ import {
   SEND_LIST_ORDER,
   SEND_PAGE_SIZE,
   parseSendListQuery,
+  parseSendListScope,
   sendListWhere,
   type SendFilterContext,
   type SendListQuery,
+  type SendListScope,
 } from "./filters";
 import { resolveDeliveryFailedIds } from "./list";
+import { NO_SEND_LIST_ORDER, noSendListWhere } from "./noSend";
 import { SELECT_ALL_MATCHING_PARAM, SELECTED_ID_PARAM } from "./selectionForm";
 import { isSupersededSend } from "./superseded";
 
@@ -58,8 +61,26 @@ function positiveInt(raw: string | null): number | null {
 }
 
 /**
- * The operator's selection from a request's query parameters.
+ * What the request says WITHOUT saying what kind of row it is about — the
+ * half both list subjects share.
  *
+ * Both forms submit under the same two parameter names from the same two
+ * controls (`SELECTED_ID_PARAM`, `SELECT_ALL_MATCHING_PARAM`), so the mode
+ * resolution, the id hygiene and the two refusals are one piece of code with
+ * one set of tests. What differs between the subjects is only the QUERY a
+ * matching selection carries, which the callers below attach.
+ */
+type SelectionShape = { mode: "ids"; ids: number[] } | { mode: "matching"; confirmedCount: number };
+
+/** What a subject's rows are called, so a refusal reads in the operator's words. */
+type SelectionNoun = {
+  /** "send" / "contact" — used after a number, pluralised with a bare "s". */
+  singular: string;
+  /** The all-that-match checkbox's own label, quoted back at the operator. */
+  allLabel: string;
+};
+
+/**
  * `all` WINS over the id list when both are present, and that is the whole
  * reason it carries its own count. The "select all that match" checkbox sits
  * in the same form as the row checkboxes, so a browser submits both: 50 ids
@@ -75,25 +96,20 @@ function positiveInt(raw: string | null): number | null {
  *     never confirmed; the "all that match" form is how a bigger set is
  *     expressed.
  */
-export function parseSendSelection(params: URLSearchParams): ParsedSendSelection {
+function parseSelectionShape(
+  params: URLSearchParams,
+  noun: SelectionNoun,
+): { ok: true; shape: SelectionShape } | { ok: false; error: string } {
   const confirmedCount = params.get(SELECT_ALL_MATCHING_PARAM);
   if (confirmedCount !== null) {
     const count = positiveInt(confirmedCount);
     if (count === null) {
       return {
         ok: false,
-        error: "That link does not say how many sends were selected. Select them again.",
+        error: `That link does not say how many ${noun.singular}s were selected. Select them again.`,
       };
     }
-    return {
-      ok: true,
-      // The SAME parser the list screen and GET /api/v1/sends use, over the
-      // same parameter names, so "all that match this filter" cannot mean a
-      // different set here than the rows the operator was looking at. `page`
-      // is parsed and then ignored by `sendListWhere` — a selection spans
-      // every page of its filter by definition.
-      selection: { mode: "matching", query: parseSendListQuery(params), confirmedCount: count },
-    };
+    return { ok: true, shape: { mode: "matching", confirmedCount: count } };
   }
 
   const ids: number[] = [];
@@ -105,23 +121,60 @@ export function parseSendSelection(params: URLSearchParams): ParsedSendSelection
     ids.push(id);
   }
   if (ids.length === 0) {
-    return { ok: false, error: "Nothing was selected. Tick the sends you want, then try again." };
+    return {
+      ok: false,
+      error: `Nothing was selected. Tick the ${noun.singular}s you want, then try again.`,
+    };
   }
   if (ids.length > SEND_PAGE_SIZE) {
     return {
       ok: false,
       error:
-        `${ids.length} sends were listed individually, and a page holds at most ` +
-        `${SEND_PAGE_SIZE}. Use “Select all sends that match this filter” instead, ` +
+        `${ids.length} ${noun.singular}s were listed individually, and a page holds at most ` +
+        `${SEND_PAGE_SIZE}. Use “${noun.allLabel}” instead, ` +
         "which carries the filter rather than the ids.",
     };
   }
-  return { ok: true, selection: { mode: "ids", ids } };
+  return { ok: true, shape: { mode: "ids", ids } };
 }
 
-/** Why a bulk action must skip a send, in the operator's words. */
+const SEND_NOUN: SelectionNoun = {
+  singular: "send",
+  allLabel: "Select all sends that match this filter",
+};
+
+/** The operator's send selection from a request's query parameters. */
+export function parseSendSelection(params: URLSearchParams): ParsedSendSelection {
+  const parsed = parseSelectionShape(params, SEND_NOUN);
+  if (!parsed.ok) return parsed;
+  if (parsed.shape.mode === "ids") {
+    return { ok: true, selection: { mode: "ids", ids: parsed.shape.ids } };
+  }
+  return {
+    ok: true,
+    // The SAME parser the list screen and GET /api/v1/sends use, over the
+    // same parameter names, so "all that match this filter" cannot mean a
+    // different set here than the rows the operator was looking at. `page`
+    // is parsed and then ignored by `sendListWhere` — a selection spans
+    // every page of its filter by definition.
+    selection: {
+      mode: "matching",
+      query: parseSendListQuery(params),
+      confirmedCount: parsed.shape.confirmedCount,
+    },
+  };
+}
+
+/**
+ * Why a bulk action must skip a row, in the operator's words.
+ *
+ * Shared by both list subjects: `signed` and `superseded` are reasons a SEND
+ * is skipped (`bulkSkipReason`), `hasSend` is the one reason a contact on the
+ * "No send yet" list is (`noSendSkipReason`). One type because #51, #52 and
+ * #54 each act over both subjects and render this the same way in both.
+ */
 export type BulkSkipReason = {
-  code: "signed" | "superseded";
+  code: "signed" | "superseded" | "hasSend";
   /** The row's chip. */
   label: string;
   /** The chip's title attribute — why, in a sentence. */
@@ -306,4 +359,229 @@ export async function resolveSendSelection(
     };
   }
   return { ok: true, mode: "matching", sends: rows.map(toSelected) };
+}
+
+// ── The second subject: recipients with no send (GH #50 §6) ─────────────────
+//
+// Everything above is about rows in the `Send` table. This half is the same
+// gate over the OTHER subject the /sends screen lists — recipients that have
+// no send at all — and it exists before the action that will use it, because
+// #51 hangs bulk "Send now" off this selection and creating an agreement for
+// a customer is not recoverable. The parsing is literally shared
+// (`parseSelectionShape`); what is not shared is the table, the query and the
+// skip rule, which are the three things that make it a different subject.
+
+/** What the operator chose on the "No send yet" list. Recipient ids. */
+export type NoSendSelection =
+  | { mode: "ids"; ids: number[] }
+  | { mode: "matching"; query: SendListScope; confirmedCount: number };
+
+export type ParsedNoSendSelection =
+  | { ok: true; selection: NoSendSelection }
+  | { ok: false; error: string };
+
+const NO_SEND_NOUN: SelectionNoun = {
+  singular: "contact",
+  allLabel: "Select all contacts with no send that match this search",
+};
+
+/** The operator's "No send yet" selection from a request's query parameters. */
+export function parseNoSendSelection(params: URLSearchParams): ParsedNoSendSelection {
+  const parsed = parseSelectionShape(params, NO_SEND_NOUN);
+  if (!parsed.ok) return parsed;
+  if (parsed.shape.mode === "ids") {
+    return { ok: true, selection: { mode: "ids", ids: parsed.shape.ids } };
+  }
+  return {
+    ok: true,
+    // The list screen's own scope parser, over the same parameter names, so
+    // "all that match" here cannot mean a different set than the rows the
+    // operator was looking at.
+    selection: {
+      mode: "matching",
+      query: parseSendListScope(params),
+      confirmedCount: parsed.shape.confirmedCount,
+    },
+  };
+}
+
+/**
+ * Why a bulk action must skip a contact on this list, and why.
+ *
+ * `bulkSkipReason`'s twin, and #50 §6's "bulkSkipReason's equivalent". A
+ * recipient with no send has nothing to skip — which is the point of the
+ * subject — so this returns null for the ordinary row, and the list shows
+ * `NO_SEND_STATUS_LABEL` in the Status cell rather than a blank: the original
+ * bug was that nothing said anything at all about these contacts.
+ *
+ * The one case it DOES catch is the race this subject is uniquely exposed to.
+ * A selection of ids is taken as given (the operator pointed at rows the list
+ * rendered), but between that render and the action, the very thing that would
+ * remove a row from this subject can happen: somebody sends them an
+ * agreement. #51's "Send now" over a stale tick would then create a SECOND
+ * agreement for a customer who already has one outstanding. So membership in
+ * the subject is re-read at action time and reported ON THE ROW, exactly as a
+ * superseded send's reason is.
+ *
+ * PURE, and typed on the one field it reads, so it costs no extra query: the
+ * narrow select below already asks for it.
+ */
+export function noSendSkipReason(recipient: {
+  sends: readonly object[];
+}): BulkSkipReason | null {
+  if (recipient.sends.length === 0) return null;
+  return {
+    code: "hasSend",
+    label: "Skipped: now has a send",
+    title:
+      "An agreement was created for this contact after this list was loaded, so they are " +
+      "no longer a contact with no send and bulk actions skip them — creating another " +
+      "would leave two outstanding agreements for one customer. Their send is on the " +
+      "sends list.",
+  };
+}
+
+/** One selected contact with no send, with everything an action over the set needs. */
+export type SelectedNoSendRecipient = {
+  id: number;
+  email: string;
+  fullName: string | null;
+  companyName: string | null;
+  /** Null when a bulk action would act on this row. */
+  skip: BulkSkipReason | null;
+};
+
+export type ResolvedNoSendSelection =
+  | {
+      ok: true;
+      mode: NoSendSelection["mode"];
+      /** In the list's own order — newest first. */
+      recipients: SelectedNoSendRecipient[];
+    }
+  | { ok: false; error: string };
+
+/**
+ * The columns this selection needs. `sends: { select: { id: true } }` rather
+ * than a `_count`, because `noSendSkipReason` is a pure predicate over a
+ * loaded row and `take: 1` is all it can ever need: the question is "any at
+ * all", and loading every send of a contact who has fifty would cost memory
+ * to answer a boolean.
+ */
+const NO_SEND_SELECTION_SELECT = {
+  id: true,
+  email: true,
+  fullName: true,
+  companyName: true,
+  sends: { select: { id: true }, take: 1 },
+} as const;
+
+type NoSendSelectionRow = {
+  id: number;
+  email: string;
+  fullName: string | null;
+  companyName: string | null;
+  sends: { id: number }[];
+};
+
+function toSelectedRecipient(row: NoSendSelectionRow): SelectedNoSendRecipient {
+  return {
+    id: row.id,
+    email: row.email,
+    fullName: row.fullName,
+    companyName: row.companyName,
+    skip: noSendSkipReason(row),
+  };
+}
+
+/**
+ * Resolve a "No send yet" selection into rows, re-evaluating the search if
+ * that is what it carries. THE gate for every bulk action over this subject.
+ *
+ * Same SEMANTICS as `resolveSendSelection` — refuse a moved count in either
+ * direction having done nothing, refuse a set over the caller's `limit` with
+ * both real numbers — but ONE QUERY rather than that function's count-then-
+ * read pair, and that difference is deliberate.
+ *
+ * `resolveSendSelection` counts, compares, reads, and then compares again,
+ * because its count and its read are two statements and the set can move
+ * between them. The second comparison is the right instinct and it leaves two
+ * problems: the window is narrowed rather than closed, and the branch is
+ * unreachable from any test that does not interleave a write inside the
+ * function — a guard nothing can prove bites. So this reads the rows ONCE,
+ * capped at `limit + 1`, and asks both questions of that single snapshot:
+ *
+ *   - `rows.length > limit` → the set is too big for this action. Only then
+ *     is a `count` run, to report the real number rather than the cap.
+ *   - otherwise `rows.length` IS the matching total, so comparing it to the
+ *     operator's confirmed count is the whole re-evaluation.
+ *
+ * The limit is therefore asked FIRST, which is the one ordering difference
+ * from the send twin: above the cap `rows.length` is not a total at all, and
+ * reporting "4 were found" when 10 matched would be a refusal that lies about
+ * why. Both refusals stay reachable, and
+ * tests/sends/no-send-db.test.ts kills a mutant of each.
+ *
+ * Memory is bounded by `limit + 1` narrow rows, which is the caller's own
+ * stated ceiling.
+ *
+ * `limit` is required and has no default, for `resolveSendSelection`'s reason:
+ * only the caller knows how many rows it can take, and a set over that is
+ * refused with both real numbers rather than quietly truncated.
+ */
+export async function resolveNoSendSelection(
+  selection: NoSendSelection,
+  limit: number,
+): Promise<ResolvedNoSendSelection> {
+  if (selection.mode === "ids") {
+    const rows = await prisma.recipient.findMany({
+      where: { id: { in: selection.ids } },
+      select: NO_SEND_SELECTION_SELECT,
+      orderBy: NO_SEND_LIST_ORDER,
+    });
+    if (rows.length === 0) {
+      return { ok: false, error: "None of those contacts exist any more. Reload the list." };
+    }
+    // NOT filtered to `sends: { none: {} }`. A contact who gained a send since
+    // the list was rendered is REPORTED, with the skip reason above, rather
+    // than silently dropped: an action that quietly acted on 49 of 50 ticked
+    // rows would report success for a contact it never touched.
+    return { ok: true, mode: "ids", recipients: rows.map(toSelectedRecipient) };
+  }
+
+  const where = noSendListWhere(selection.query);
+  // `limit + 1` is what makes "is this set too big" answerable from the same
+  // read as "has it moved": at `limit` rows the two questions are
+  // indistinguishable, and one more row is all it takes to tell them apart.
+  const rows = await prisma.recipient.findMany({
+    where,
+    select: NO_SEND_SELECTION_SELECT,
+    orderBy: NO_SEND_LIST_ORDER,
+    take: limit + 1,
+  });
+  if (rows.length > limit) {
+    // The only place a second query is worth running: above the cap
+    // `rows.length` is not the total, and a refusal has to name the real
+    // number for the operator to know how much narrowing it needs.
+    const count = await prisma.recipient.count({ where });
+    return {
+      ok: false,
+      error:
+        `${count} contacts with no send match this search, and this action takes at most ` +
+        `${limit} at a time. Nothing has been done — narrow the search (by text or created ` +
+        "date) and try again.",
+    };
+  }
+  if (rows.length !== selection.confirmedCount) {
+    // Nothing has happened at this point, and the message says so: the
+    // operator's next move is to look at the list again, not to wonder which
+    // half of their action went through.
+    return {
+      ok: false,
+      error:
+        `The list changed while this was open. You selected all ${selection.confirmedCount} ` +
+        `contacts with no send, and ${rows.length} match now. Nothing has been done — go ` +
+        "back to the list and select again.",
+    };
+  }
+  return { ok: true, mode: "matching", recipients: rows.map(toSelectedRecipient) };
 }

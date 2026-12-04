@@ -52,7 +52,11 @@ import { useEffect, useRef, useState } from "react";
 // this component is invisible to the screen tests (walkTree does not invoke
 // function components), so a sentence written here is a sentence nothing can
 // check. See the header of that module.
-import { describeSelection, type SelectionBarReading } from "@/lib/sends/selectionBar";
+import {
+  describeSelection,
+  type SelectionBarReading,
+  type SelectionSubjectWords,
+} from "@/lib/sends/selectionBar";
 import {
   SELECT_ALL_MATCHING_PARAM,
   SELECT_PAGE_MARKER,
@@ -62,15 +66,24 @@ import {
 export function SelectionBar({
   pageSize,
   total,
+  words,
 }: {
   /** Rows rendered on this page — what the header checkbox takes. */
   pageSize: number;
   /** Rows matching the whole filter, across every page. */
   total: number;
+  /**
+   * Which list subject this bar sits above (SHA-5933 / GH #50 §6).
+   *
+   * /sends lists two subjects through this one component — sends, and
+   * recipients with no send at all — and the bar's sentence names the rows.
+   * Passed in rather than defaulted: see SelectionSubjectWords.
+   */
+  words: SelectionSubjectWords;
 }) {
   const anchor = useRef<HTMLSpanElement | null>(null);
   const [reading, setReading] = useState<SelectionBarReading>(() =>
-    describeSelection({ ticked: 0, allMatching: false, pageSize, total }),
+    describeSelection({ ticked: 0, allMatching: false, pageSize, total, words }),
   );
 
   useEffect(() => {
@@ -106,6 +119,7 @@ export function SelectionBar({
           allMatching: allBox()?.checked === true,
           pageSize,
           total,
+          words,
         }),
       );
       const header = headerBox();
@@ -170,7 +184,7 @@ export function SelectionBar({
      */
     const onReset = (): void => {
       rangeAnchor = null;
-      setReading(describeSelection({ ticked: 0, allMatching: false, pageSize, total }));
+      setReading(describeSelection({ ticked: 0, allMatching: false, pageSize, total, words }));
       const header = headerBox();
       if (header !== null) {
         header.checked = false;
@@ -188,7 +202,7 @@ export function SelectionBar({
       form.removeEventListener("click", onClick);
       form.removeEventListener("reset", onReset);
     };
-  }, [pageSize, total]);
+  }, [pageSize, total, words]);
 
   // Which sentence, and whether it is a claim or an instruction, is decided
   // in selectionBar.ts; all that is left here is where the emphasis goes.

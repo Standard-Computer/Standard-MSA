@@ -183,6 +183,11 @@ export const SURFACES: readonly Surface[] = [
   // the first-match-wins order above is what keeps this a screen of its own
   // (SHA-5908). Next's own router prefers the static segment the same way.
   { pattern: "/sends/emails", kind: "operator", refusal: "redirect" },
+  // The same screen over the "No send yet" subject (SHA-5933 / GH #50 §6).
+  // Two segments deep, so `/sends/[id]` cannot swallow it, but listed beside
+  // its twin rather than left to UNMATCHED for the twin's reason: it resolves
+  // a selection of real contacts and renders their addresses.
+  { pattern: "/sends/contacts/emails", kind: "operator", refusal: "redirect" },
   // Specific before general: the evidence downloads are data, not screens.
   // Both are refused as `status`, and the PDF is listed first because the
   // JSON entry above it is three segments and would not match a four-segment

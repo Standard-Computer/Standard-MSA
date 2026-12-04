@@ -19,15 +19,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { describeSelection } from "../../src/lib/sends/selectionBar";
+import {
+  NO_SEND_SELECTION_WORDS,
+  SEND_SELECTION_WORDS,
+  describeSelection,
+} from "../../src/lib/sends/selectionBar";
 import { parseSendSelection } from "../../src/lib/sends/selection";
 import {
   SELECT_ALL_MATCHING_PARAM,
   SELECTED_ID_PARAM,
 } from "../../src/lib/sends/selectionForm";
 
-/** A full page of 50 out of 214 matching — the shape #50's banner describes. */
-const page = { pageSize: 50, total: 214 };
+/** A full page of 50 out of 214 matching — the shape #50's banner describes.
+ *  `words` carries the subject: /sends lists two of them (SHA-5933), and
+ *  `describeSelection` requires the noun rather than defaulting to "send",
+ *  so a contact list cannot silently announce a count of sends. */
+const page = { pageSize: 50, total: 214, words: SEND_SELECTION_WORDS };
 
 test("nothing ticked reads as an instruction, not as a claim about state", () => {
   // Not emphasised, and phrased as something to do: a client component
@@ -53,7 +60,13 @@ test("a full page points at the wider set only when there IS a wider set", () =>
 
   // 50 of 50: the box it would point at is not rendered (the page gates it on
   // `total > rows.length`), so the sentence must not advertise it.
-  const exact = describeSelection({ ticked: 50, allMatching: false, pageSize: 50, total: 50 });
+  const exact = describeSelection({
+    ticked: 50,
+    allMatching: false,
+    pageSize: 50,
+    total: 50,
+    words: SEND_SELECTION_WORDS,
+  });
   assert.equal(exact.headline, "50 selected");
   assert.equal(exact.detail, "");
 });
@@ -109,4 +122,41 @@ test("the bar's number is the number the parser resolves from the same form", ()
   });
   assert.ok(reading.headline.includes(String(parsed.selection.confirmedCount)));
   assert.ok(!reading.headline.includes(String(submitted.getAll(SELECTED_ID_PARAM).length)));
+});
+
+test("the bar names the SUBJECT's rows, so the contact list cannot claim sends", () => {
+  // SHA-5933 / GH #50 §6. The "No send yet" list is a second subject on the
+  // same screen, rendered through this same bar, and its rows are contacts
+  // narrowed by a search — not sends narrowed by a filter. The send wording
+  // here would be a sentence about a set that is not on the screen.
+  const contacts = describeSelection({
+    ticked: 0,
+    allMatching: true,
+    pageSize: 7,
+    total: 7,
+    words: NO_SEND_SELECTION_WORDS,
+  });
+  assert.equal(contacts.headline, "All 7 contacts matching this search are selected");
+  assert.ok(!contacts.headline.includes("send"));
+  assert.ok(!contacts.headline.includes("filter"));
+
+  // And the full-page clause, which is the other place the noun appears.
+  const fullPage = describeSelection({
+    ticked: 50,
+    allMatching: false,
+    pageSize: 50,
+    total: 214,
+    words: NO_SEND_SELECTION_WORDS,
+  });
+  assert.equal(
+    fullPage.detail,
+    " \u00b7 that is every contact on this page, and 214 match this search" +
+      " \u2014 the box below takes all of them",
+  );
+
+  // The send subject's own wording is unchanged by the parameterisation —
+  // asserted here rather than only above, because these two readings are the
+  // ones that must never be swapped.
+  const sends = describeSelection({ ticked: 0, allMatching: true, ...page });
+  assert.equal(sends.headline, "All 214 sends matching this filter are selected");
 });

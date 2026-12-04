@@ -227,10 +227,19 @@ export function needsDeliveryFailedIds(keys: readonly SendFilterKey[]): boolean 
 
 // ── Query parsing ───────────────────────────────────────────────────────────
 
-export type SendListQuery = {
-  /** Active chips, deduplicated and in SEND_FILTER_KEYS order. */
-  filters: SendFilterKey[];
-  documentSlug: string | null;
+/**
+ * The part of the /sends query that is NOT about sends.
+ *
+ * Both list subjects on that screen share exactly these four: the free-text
+ * search over email / name / company, the created-date range, and the page.
+ * They are split out because the second subject — recipients with no send at
+ * all (GH #50 §6, src/lib/sends/noSend.ts) — is a different table and can
+ * share no chip and no document, but MUST share these: an operator who has
+ * typed a company name and switched tabs has not stopped meaning it, and a
+ * second spelling of `q` / `from` / `to` / `page` would be a second set of
+ * parsing bugs. One parser, one serialiser, both subjects.
+ */
+export type SendListScope = {
   /** Trimmed free text over recipient email / name / company; "" when absent. */
   search: string;
   /** Inclusive `YYYY-MM-DD` bounds on createdAt, in UTC. */
@@ -240,13 +249,23 @@ export type SendListQuery = {
   page: number;
 };
 
-export const EMPTY_SEND_LIST_QUERY: SendListQuery = {
-  filters: [],
-  documentSlug: null,
+export type SendListQuery = SendListScope & {
+  /** Active chips, deduplicated and in SEND_FILTER_KEYS order. */
+  filters: SendFilterKey[];
+  documentSlug: string | null;
+};
+
+export const EMPTY_SEND_LIST_SCOPE: SendListScope = {
   search: "",
   createdFrom: null,
   createdTo: null,
   page: 1,
+};
+
+export const EMPTY_SEND_LIST_QUERY: SendListQuery = {
+  ...EMPTY_SEND_LIST_SCOPE,
+  filters: [],
+  documentSlug: null,
 };
 
 /**
@@ -366,25 +385,44 @@ function isoDay(raw: string | null): string | null {
 }
 
 /**
- * The whole list query from a URL's parameters.
+ * The search / date / page part of a list query, for either subject.
  *
  * TOTAL: every malformed or unknown input is dropped and the result is
- * always a usable query, because this parses a URL an operator may have
- * edited, bookmarked before a rename, or had mangled by a mail client.
- * `page=0`, `page=abc` and `page=-3` are all page 1.
+ * always usable, because this parses a URL an operator may have edited,
+ * bookmarked before a rename, or had mangled by a mail client. `page=0`,
+ * `page=abc` and `page=-3` are all page 1.
  */
-export function parseSendListQuery(params: URLSearchParams): SendListQuery {
-  const { filters } = parseSendFilterParams(params);
+export function parseSendListScope(params: URLSearchParams): SendListScope {
   const page = Number(params.get("page") ?? "");
-  const slug = params.get("document");
-  const search = (params.get("q") ?? "").trim().slice(0, SEARCH_MAX_LENGTH);
   return {
-    filters,
-    documentSlug: slug !== null && slug !== "" ? slug : null,
-    search,
+    search: (params.get("q") ?? "").trim().slice(0, SEARCH_MAX_LENGTH),
     createdFrom: isoDay(params.get("from")),
     createdTo: isoDay(params.get("to")),
     page: Number.isInteger(page) && page >= 1 ? page : 1,
+  };
+}
+
+/** The canonical query string for a scope — the inverse of the parser. */
+export function sendListScopeParams(scope: SendListScope): URLSearchParams {
+  const params = new URLSearchParams();
+  if (scope.search !== "") params.set("q", scope.search);
+  if (scope.createdFrom !== null) params.set("from", scope.createdFrom);
+  if (scope.createdTo !== null) params.set("to", scope.createdTo);
+  // Omitted at 1 so the unfiltered screen's URL stays `/sends`.
+  if (scope.page > 1) params.set("page", String(scope.page));
+  return params;
+}
+
+/**
+ * The whole list query from a URL's parameters. TOTAL, as above.
+ */
+export function parseSendListQuery(params: URLSearchParams): SendListQuery {
+  const { filters } = parseSendFilterParams(params);
+  const slug = params.get("document");
+  return {
+    ...parseSendListScope(params),
+    filters,
+    documentSlug: slug !== null && slug !== "" ? slug : null,
   };
 }
 

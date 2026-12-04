@@ -14,19 +14,39 @@ import {
 } from "@/lib/sends/lifecycle";
 import type { DeliveryState } from "@/lib/sends/deliveryState";
 import {
+  EMPTY_SEND_LIST_SCOPE,
   SEND_FILTERS,
   SEND_PAGE_SIZE,
   parseSendListQuery,
+  parseSendListScope,
   sendListHref,
   sendListParams,
   toggleSendFilter,
 } from "@/lib/sends/filters";
-import { documentsWithSends, loadSendList } from "@/lib/sends/list";
+import {
+  countNoSendRecipients,
+  countSendsForScope,
+  documentsWithSends,
+  loadNoSendList,
+  loadSendList,
+} from "@/lib/sends/list";
+import {
+  NO_SEND_STATUS_LABEL,
+  NO_SEND_STATUS_TITLE,
+  NO_SEND_SUBJECT,
+  NO_SEND_SUBJECT_LABEL,
+  SEND_SUBJECT_PARAM,
+  noSendListHref,
+  noSendListParams,
+  parseSendListSubject,
+} from "@/lib/sends/noSend";
 import { listNoticeCandidates } from "@/lib/sends/notices";
 import { sendOriginLabel } from "@/lib/sends/origin";
 import { bulkSkipReason } from "@/lib/sends/selection";
+import { NO_SEND_SELECTION_WORDS, SEND_SELECTION_WORDS } from "@/lib/sends/selectionBar";
 import {
   COPY_EMAILS_PATH,
+  COPY_NO_SEND_EMAILS_PATH,
   SELECT_ALL_MATCHING_PARAM,
   SELECT_PAGE_MARKER,
   SELECTED_ID_PARAM,
@@ -69,7 +89,51 @@ import { requireOperator } from "@/lib/auth/page";
 // to just fit 1440px, so it now scrolls inside its `overflow-x-auto`. Nothing
 // was removed to make room: every column, the Superseded marker, the Outcome
 // cell and both evidence links are the ones that were here.
+//
+// SHA-5933 / Part C closed the last two clauses of #50, and the first one
+// changes the shape of this screen:
+//
+//   5. TWO LIST SUBJECTS, chosen by `?subject=`. The send list is one; the
+//      other is RECIPIENTS WITH NO SEND AT ALL (#50 §6), which is where a
+//      contact created through `POST /api/v1/contacts` has always landed —
+//      invisible, because `upsertRecipient` creates no send and no operator
+//      screen listed recipients. It cannot be a chip: "has no send" is a
+//      `Prisma.RecipientWhereInput` over a different table, and no
+//      `SendWhereInput` can select a row that does not exist (see the header
+//      of src/lib/sends/noSend.ts). So it is a second subject with its own
+//      loader, count and selection gate, reached from the tabs below and
+//      sharing this screen's search, date range and paging.
+//   6. THE SELECTION COLUMN IS STICKY — #50's "the table fits at 1440px or
+//      scrolls cleanly with the checkbox column sticky". Part A chose to
+//      scroll and left the column scrolling with it, so at a narrow width an
+//      operator ticking boxes could not see which row they were on. See
+//      STICKY_CELL below for the stacking order that makes it work.
 export const dynamic = "force-dynamic";
+
+/**
+ * The selection column's cells — the `<th>` and every `<td>` (#50, SHA-5933).
+ *
+ * Three things have to be true at once, and each is load-bearing:
+ *
+ *   - `sticky left-0` on the CELLS, not on a wrapper. A `position: sticky`
+ *     ancestor inside `overflow-x-auto` would scroll with the content; the
+ *     cells are the only elements in the right containing block.
+ *   - `bg-white`, because a sticky cell with a transparent background has the
+ *     row's other columns slide UNDER it and show through its text.
+ *   - `z-10`, which is BELOW the filter/count bar's `z-30`. Both are sticky
+ *     and both are in the same stacking context, so at equal z-index the
+ *     paint order is DOM order and these cells — which come later — would
+ *     slide over the bar on a vertical scroll. The bar was raised from the
+ *     `z-10` Part A gave it for exactly this reason, and the Actions panel
+ *     nested inside it keeps its own `z-20`, which is relative to the bar's
+ *     context and therefore still above both.
+ *
+ * The right-hand edge is a `shadow` rather than a `border-r`: this table is
+ * `border-collapse`, where a cell's borders belong to the table's border
+ * model and do not travel with a sticky cell, so a border here disappears the
+ * moment the table scrolls. A box-shadow is painted by the cell itself.
+ */
+const STICKY_CELL = "sticky left-0 z-10 bg-white shadow-[1px_0_0_0_#e2e8f0]";
 
 function FunnelRow({ funnel }: { funnel: Funnel }) {
   return (
@@ -160,26 +224,66 @@ export default async function SendsPage({
 }) {
   const raw = await searchParams;
   await requireOperator("/sends");
+  const params = toSearchParams(raw);
   // Malformed input is DROPPED, never a 500: a stale bookmark, a link a mail
-  // client mangled, or `?page=banana` all render the list (parseSendListQuery).
-  const requested = parseSendListQuery(toSearchParams(raw));
+  // client mangled, `?page=banana` or `?subject=banana` all render the send
+  // list (parseSendListQuery, parseSendListSubject).
+  const subject = parseSendListSubject(params);
+  const requested = parseSendListQuery(params);
+  // The scope BOTH subjects share, which is what makes the tabs keep an
+  // operator's search and date range when they switch.
+  const scope = parseSendListScope(params);
   const ok = typeof raw.ok === "string" ? raw.ok : undefined;
   const msg = typeof raw.msg === "string" ? raw.msg : undefined;
 
-  const [list, candidates, documents] = await Promise.all([
-    loadSendList(requested),
-    listNoticeCandidates(),
-    documentsWithSends(),
-  ]);
-  const { query, rows, total, pageCount, counts, pageFunnel } = list;
-  const firstOnPage = rows.length === 0 ? 0 : (query.page - 1) * SEND_PAGE_SIZE + 1;
-  const lastOnPage = firstOnPage === 0 ? 0 : firstOnPage + rows.length - 1;
+  // Only the ACTIVE subject's page is loaded; the other's count is one query,
+  // because the tab has to say how many rows are waiting on the other side.
+  // That number is what tells an operator the "No send yet" list exists at
+  // all, which is the half of Sean's complaint a silent tab would not fix.
+  const [list, noSendList, sendScopeTotal, noSendTotal, candidates, documents] =
+    await Promise.all([
+      subject === "sends" ? loadSendList(requested) : null,
+      subject === NO_SEND_SUBJECT ? loadNoSendList(scope) : null,
+      countSendsForScope(scope),
+      countNoSendRecipients(scope),
+      listNoticeCandidates(),
+      documentsWithSends(),
+    ]);
+
+  // Per subject: the query as APPLIED (page clamped), the rows, and the two
+  // numbers the selection controls need. Read off whichever loader ran, so
+  // nothing below has to ask which subject it is in to get the count right.
+  const applied = list?.query ?? noSendList?.query ?? scope;
+  const total = list?.total ?? noSendList?.total ?? 0;
+  const pageCount = list?.pageCount ?? noSendList?.pageCount ?? 1;
+  const rowsOnPage = list?.rows.length ?? noSendList?.rows.length ?? 0;
+  const firstOnPage = rowsOnPage === 0 ? 0 : (applied.page - 1) * SEND_PAGE_SIZE + 1;
+  const lastOnPage = firstOnPage === 0 ? 0 : firstOnPage + rowsOnPage - 1;
+  const scoped = scope.search !== "" || scope.createdFrom !== null || scope.createdTo !== null;
   const filtered =
-    query.filters.length > 0 ||
-    query.documentSlug !== null ||
-    query.search !== "" ||
-    query.createdFrom !== null ||
-    query.createdTo !== null;
+    scoped || (subject === "sends" && (requested.filters.length > 0 || requested.documentSlug !== null));
+
+  // Where this screen's own links go, in the subject the operator is in — so
+  // the pager, "Clear all filters" and the tabs cannot drop the subject and
+  // silently bounce them back to the send list.
+  const hrefHere = (page: number): string =>
+    subject === NO_SEND_SUBJECT
+      ? noSendListHref({ ...applied, page })
+      : sendListHref({ ...requested, page });
+  // The hidden fields the selection form carries, so "all that match" means
+  // the query this page was rendered from. `page` is dropped in both: a
+  // selection spans every page of its query by definition.
+  const selectionFields = [
+    ...(subject === NO_SEND_SUBJECT
+      ? noSendListParams({ ...applied, page: 1 })
+      : sendListParams({ ...requested, page: 1 })
+    ).entries(),
+  ];
+
+  const query = list?.query ?? requested;
+  const rows = list?.rows ?? [];
+  const counts = list?.counts ?? null;
+  const pageFunnel = list?.pageFunnel ?? null;
 
   return (
     // max-w-7xl, wider than the other operator screens: this table carries a
@@ -191,23 +295,46 @@ export default async function SendsPage({
           Send an MSA
         </Link>
       </div>
-      <p className="mt-2 text-slate-600">
-        {total} send{total === 1 ? "" : "s"}
-        {filtered ? " match these filters" : ""} · every open, click, read, acceptance and
-        decline is logged against its own unique link. Each column shows the first time that
-        stage happened, in UTC.
-      </p>
-      {/* The one rule this table cannot show in a cell: `accepted` outranks
-          `declined` in the Status column, so a recipient who declined and
-          then changed their mind reads as Accepted there. Outcome keeps both,
-          and this says so — otherwise the decline looks like it vanished
-          (SHA-5823, GH #39). */}
-      <p className="mt-1 text-sm text-slate-500">
-        Status is the furthest point a send reached. Delivery is what its email actually did — a
-        send with no email at all reads <strong>Not sent</strong>. Outcome lists how it ended: a
-        recipient who declines and later accepts keeps both entries, and the decline is never
-        removed. Evidence is downloadable for an acceptance <em>and</em> for a decline.
-      </p>
+      {subject === NO_SEND_SUBJECT ? (
+        <>
+          <p className="mt-2 text-slate-600">
+            {total} contact{total === 1 ? "" : "s"} with no send
+            {filtered ? " match this search" : ""} · nobody has ever been sent an agreement
+            for {total === 1 ? "this one" : "these"}, so there is no link, no email and no
+            trail to show.
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            This is where a contact created through <code>POST /api/v1/contacts</code> lands:
+            that endpoint records the contact and creates no send, so until now they appeared
+            on no operator screen at all. Creating the agreement in bulk from here arrives with{" "}
+            <strong>GH #51</strong>; today you can select them and copy their addresses, or{" "}
+            <Link href="/sends/new" className="text-blue-700">
+              send one an MSA
+            </Link>
+            .
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-slate-600">
+            {total} send{total === 1 ? "" : "s"}
+            {filtered ? " match these filters" : ""} · every open, click, read, acceptance and
+            decline is logged against its own unique link. Each column shows the first time that
+            stage happened, in UTC.
+          </p>
+          {/* The one rule this table cannot show in a cell: `accepted` outranks
+              `declined` in the Status column, so a recipient who declined and
+              then changed their mind reads as Accepted there. Outcome keeps both,
+              and this says so — otherwise the decline looks like it vanished
+              (SHA-5823, GH #39). */}
+          <p className="mt-1 text-sm text-slate-500">
+            Status is the furthest point a send reached. Delivery is what its email actually did — a
+            send with no email at all reads <strong>Not sent</strong>. Outcome lists how it ended: a
+            recipient who declines and later accepts keeps both entries, and the decline is never
+            removed. Evidence is downloadable for an acceptance <em>and</em> for a decline.
+          </p>
+        </>
+      )}
 
       {msg ? (
         <div
@@ -235,14 +362,81 @@ export default async function SendsPage({
         </div>
       ) : null}
 
+      {/* ── Subject tabs ────────────────────────────────────────────────────
+          #50 §6. Links, like the chips, so the subject lives in the URL and a
+          view of either list is shareable and survives back/refresh. Each
+          carries the SHARED SCOPE — an operator who has typed a company name
+          has not stopped meaning it — and each shows its own count under that
+          scope, so the "No send yet" list announces itself instead of hiding
+          behind a tab nobody clicks.
+
+          `aria-current="page"` and not `aria-pressed`, for the reason the
+          chips below use `aria-current`: these are links, and `aria-pressed`
+          is only defined for button-like roles. "page" rather than "true"
+          because these two really are different views of this screen. */}
+      <nav className="mt-6 flex flex-wrap gap-2 text-sm" aria-label="List subject">
+        {[
+          {
+            key: "sends" as const,
+            label: "Sends",
+            count: sendScopeTotal,
+            href: sendListHref({ ...scope, filters: [], documentSlug: null, page: 1 }),
+            title:
+              "Every send, newest first. This count ignores the status chips and the document " +
+              "picker — it is the number of sends under your search and date range, so it " +
+              "means the same thing from either list.",
+          },
+          {
+            key: NO_SEND_SUBJECT,
+            label: NO_SEND_SUBJECT_LABEL,
+            count: noSendTotal,
+            href: noSendListHref({ ...scope, page: 1 }),
+            title: NO_SEND_STATUS_TITLE,
+          },
+        ].map((tab) => {
+          const active = subject === tab.key;
+          return (
+            <Link
+              key={tab.key}
+              href={tab.href}
+              title={tab.title}
+              aria-current={active ? "page" : undefined}
+              className={`rounded-t border-b-2 px-3 py-1.5 ${
+                active
+                  ? "border-slate-900 font-medium text-slate-900"
+                  : "border-transparent text-slate-700"
+              }`}
+            >
+              {tab.label} <span className="text-slate-500">{tab.count}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
       {/* ── Filters ─────────────────────────────────────────────────────────
           Chips are links, so every filter change is an ordinary navigation
           and the whole state lives in the URL. Each count is computed WITH
           THE OTHER ACTIVE CHIPS APPLIED, so it answers the question actually
           being asked of it — "how many rows would I have if I clicked this?"
           — rather than "how many rows in the table match this alone", which
-          reads as a bug the moment two chips are on. */}
-      <section className="mt-6 rounded-lg border border-slate-200 p-4" aria-label="Filters">
+          reads as a bug the moment two chips are on.
+
+          The chips, and the document picker in the form below, belong to the
+          send list ONLY: every one of them is a question about a send's trail,
+          its document or its evidence, and a contact with no send has none of
+          those. They are therefore not rendered on the other subject rather
+          than rendered dead — a chip that cannot narrow anything is worse
+          than no chip. The search and the date range ARE shared, and the
+          switch note under the tabs says what is dropped. */}
+      <section className="mt-4 rounded-lg border border-slate-200 p-4" aria-label="Filters">
+        {subject === NO_SEND_SUBJECT ? (
+          <p className="text-xs text-slate-700">
+            The status chips and the document picker are the send list&apos;s: they ask about a
+            trail, a document and an acceptance, and a contact with no send has none of those.
+            Your search and date range carry across both lists.
+          </p>
+        ) : null}
+        {subject === NO_SEND_SUBJECT || counts === null ? null : (
         <div className="flex flex-wrap gap-2">
           {SEND_FILTERS.map((filter) => {
             const active = query.filters.includes(filter.key);
@@ -275,16 +469,23 @@ export default async function SendsPage({
             );
           })}
         </div>
+        )}
 
         <form method="get" action="/sends" className="mt-4 flex flex-wrap items-end gap-3">
           {/* The active chips as hidden fields, so pressing Apply keeps them.
               Without these the GET would submit only the form's own inputs:
               narrowing by company name would silently clear the status
               filter, which is the kind of thing an operator blames on
-              themselves. */}
-          {query.filters.map((key) => (
-            <input key={key} type="hidden" name={key} value="true" />
-          ))}
+              themselves. On the other subject the one hidden field is the
+              SUBJECT: without it, Apply would submit a search and land the
+              operator back on the send list, having thrown away the list they
+              were looking at. */}
+          {subject === NO_SEND_SUBJECT ? (
+            <input type="hidden" name={SEND_SUBJECT_PARAM} value={NO_SEND_SUBJECT} />
+          ) : (
+            query.filters.map((key) => <input key={key} type="hidden" name={key} value="true" />)
+          )}
+          {subject === NO_SEND_SUBJECT ? null : (
           <label className="text-xs text-slate-700">
             <span className="block">Document</span>
             <select
@@ -300,12 +501,13 @@ export default async function SendsPage({
               ))}
             </select>
           </label>
+          )}
           <label className="text-xs text-slate-700">
             <span className="block">Search</span>
             <input
               type="search"
               name="q"
-              defaultValue={query.search}
+              defaultValue={scope.search}
               placeholder="Email, name or company"
               className="mt-1 w-56 rounded border border-slate-300 px-2 py-1 text-xs focus:border-slate-500"
             />
@@ -315,7 +517,7 @@ export default async function SendsPage({
             <input
               type="date"
               name="from"
-              defaultValue={query.createdFrom ?? ""}
+              defaultValue={scope.createdFrom ?? ""}
               className="mt-1 rounded border border-slate-300 px-2 py-1 text-xs focus:border-slate-500"
             />
           </label>
@@ -324,7 +526,7 @@ export default async function SendsPage({
             <input
               type="date"
               name="to"
-              defaultValue={query.createdTo ?? ""}
+              defaultValue={scope.createdTo ?? ""}
               className="mt-1 rounded border border-slate-300 px-2 py-1 text-xs focus:border-slate-500"
             />
           </label>
@@ -332,8 +534,15 @@ export default async function SendsPage({
             Apply
           </button>
           {filtered ? (
-            <Link href="/sends" className="py-1.5 text-xs text-blue-700">
-              Clear all filters
+            <Link
+              href={
+                subject === NO_SEND_SUBJECT
+                  ? noSendListHref({ ...EMPTY_SEND_LIST_SCOPE })
+                  : "/sends"
+              }
+              className="py-1.5 text-xs text-blue-700"
+            >
+              {subject === NO_SEND_SUBJECT ? "Clear the search" : "Clear all filters"}
             </Link>
           ) : null}
         </form>
@@ -352,7 +561,7 @@ export default async function SendsPage({
         </p>
       </section>
 
-      {rows.length === 0 ? (
+      {subject === NO_SEND_SUBJECT || pageFunnel === null ? null : rows.length === 0 ? (
         <p className="mt-8 text-sm text-slate-600">
           {filtered ? (
             <>
@@ -402,12 +611,12 @@ export default async function SendsPage({
                 dropped: a selection spans every page of its filter, and
                 leaving it in would put a misleading `?page=3` on an action
                 that ignores it. */}
-            {[...sendListParams({ ...query, page: 1 }).entries()].map(([name, value]) => (
+            {selectionFields.map(([name, value]) => (
               <input key={`${name}=${value}`} type="hidden" name={name} value={value} />
             ))}
 
-            <div className="sticky top-0 z-10 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-slate-200 bg-white py-2 text-xs">
-              <SelectionBar pageSize={rows.length} total={total} />
+            <div className="sticky top-0 z-30 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-slate-200 bg-white py-2 text-xs">
+              <SelectionBar pageSize={rows.length} total={total} words={SEND_SELECTION_WORDS} />
               <button
                 type="reset"
                 className="rounded border border-slate-300 px-2 py-1 text-slate-700"
@@ -488,7 +697,7 @@ export default async function SendsPage({
                         how the client enhancement finds it; the computed key
                         keeps that string in one place
                         (src/lib/sends/selectionForm.ts). */}
-                    <th scope="col" className="px-1.5 py-2">
+                    <th scope="col" className={`px-1.5 py-2 ${STICKY_CELL}`}>
                       <input
                         type="checkbox"
                         {...{ [SELECT_PAGE_MARKER]: "" }}
@@ -539,7 +748,7 @@ export default async function SendsPage({
                     const skip = bulkSkipReason(send);
                     return (
                       <tr key={send.id} className="border-b border-slate-100">
-                        <td className="px-1.5 py-2 align-top">
+                        <td className={`px-1.5 py-2 align-top ${STICKY_CELL}`}>
                           <input
                             type="checkbox"
                             name={SELECTED_ID_PARAM}
@@ -709,26 +918,18 @@ export default async function SendsPage({
               skipped across a page boundary. */}
           {pageCount > 1 ? (
             <nav className="mt-4 flex items-center gap-4 text-xs" aria-label="Pagination">
-              {query.page > 1 ? (
-                <Link
-                  href={sendListHref({ ...query, page: query.page - 1 })}
-                  className="text-blue-700"
-                  rel="prev"
-                >
+              {applied.page > 1 ? (
+                <Link href={hrefHere(applied.page - 1)} className="text-blue-700" rel="prev">
                   ← Newer
                 </Link>
               ) : (
                 <span className="text-slate-400">← Newer</span>
               )}
               <span className="text-slate-700">
-                Page {query.page} of {pageCount}
+                Page {applied.page} of {pageCount}
               </span>
-              {query.page < pageCount ? (
-                <Link
-                  href={sendListHref({ ...query, page: query.page + 1 })}
-                  className="text-blue-700"
-                  rel="next"
-                >
+              {applied.page < pageCount ? (
+                <Link href={hrefHere(applied.page + 1)} className="text-blue-700" rel="next">
                   Older →
                 </Link>
               ) : (
@@ -738,6 +939,207 @@ export default async function SendsPage({
           ) : null}
         </section>
       )}
+
+      {/* ── "No send yet" ───────────────────────────────────────────────────
+          #50 §6, and its acceptance line: "A contact created through POST
+          /api/v1/contacts appears under 'No send yet'."
+
+          A second table rather than a chip, because `{ sends: { none: {} } }`
+          is a RecipientWhereInput and no SendWhereInput can select a row that
+          does not exist — the reasoning is in src/lib/sends/noSend.ts. It
+          deliberately mirrors the send table above where it can: the same
+          left-side sticky checkbox column, the same `aria-label` shape, the
+          same header select-all, the same all-that-match box carrying the
+          query and the count, the same page size and the same clamped pager.
+
+          Written INLINE, like the send rows, and for the same reason: the
+          DB-backed screen tests walk the element tree a server component
+          returns and do NOT invoke function components (see the note above
+          the page component). A row extracted into a `<NoSendRow>` would be
+          invisible to the assertion that an API-created contact is listed,
+          and that test would go green by seeing nothing. */}
+      {subject === NO_SEND_SUBJECT && noSendList !== null ? (
+        noSendList.rows.length === 0 ? (
+          <p className="mt-8 text-sm text-slate-600">
+            {filtered ? (
+              <>
+                No contact without a send matches this search.{" "}
+                <Link href={noSendListHref(EMPTY_SEND_LIST_SCOPE)} className="text-blue-700">
+                  Clear it
+                </Link>{" "}
+                to see every one.
+              </>
+            ) : (
+              <>
+                Every contact has at least one send. Contacts added through{" "}
+                <code>POST /api/v1/contacts</code> appear here until an agreement is created
+                for them.
+              </>
+            )}
+          </p>
+        ) : (
+          <section className="mt-8 rounded-lg border border-slate-200 p-4">
+            <h2 className="font-medium">
+              {NO_SEND_SUBJECT_LABEL}{" "}
+              <span className="text-sm font-normal text-slate-500">
+                · {noSendList.rows.length} contact{noSendList.rows.length === 1 ? "" : "s"} on
+                this page ({firstOnPage}–{lastOnPage} of {total})
+              </span>
+            </h2>
+
+            <form method="get" action={COPY_NO_SEND_EMAILS_PATH}>
+              {selectionFields.map(([name, value]) => (
+                <input key={`${name}=${value}`} type="hidden" name={name} value={value} />
+              ))}
+
+              <div className="sticky top-0 z-30 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-slate-200 bg-white py-2 text-xs">
+                <SelectionBar
+                  pageSize={noSendList.rows.length}
+                  total={total}
+                  words={NO_SEND_SELECTION_WORDS}
+                />
+                <button
+                  type="reset"
+                  className="rounded border border-slate-300 px-2 py-1 text-slate-700"
+                >
+                  Clear
+                </button>
+                <details className="relative">
+                  <summary className="cursor-pointer rounded border border-slate-300 px-2 py-1 text-slate-700">
+                    Actions
+                  </summary>
+                  <div className="absolute left-0 z-20 mt-1 w-72 space-y-1 rounded border border-slate-200 bg-white p-2 shadow-lg">
+                    <button
+                      type="submit"
+                      className="w-full rounded bg-slate-900 px-2 py-1 text-left text-white"
+                      title="Opens the selected contacts' email addresses in one list, ready to copy. Records nothing and sends nothing."
+                    >
+                      Copy emails
+                    </button>
+                    {/* Named and disabled rather than left out, as on the
+                        send list: "Send now" over this subject is the one
+                        #51 is actually about — it creates the send on the
+                        in-force MSA — and an operator promised a menu should
+                        see which actions are coming. */}
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
+                      title="Not built yet — this action arrives with GH #51, which creates the send on the MSA now in force. This card ships the selection it will run on, including the re-check that refuses if this list has moved."
+                    >
+                      Send now <span className="text-slate-500">· GH #51</span>
+                    </button>
+                  </div>
+                </details>
+              </div>
+
+              {total > noSendList.rows.length ? (
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                  <label className="flex items-center gap-2 text-slate-900">
+                    <input
+                      type="checkbox"
+                      name={SELECT_ALL_MATCHING_PARAM}
+                      value={total}
+                      className="h-4 w-4"
+                    />
+                    Select all {total} contacts with no send that match this search
+                  </label>
+                  <span className="text-slate-700">
+                    Carries the search, not the {noSendList.rows.length} rows on this page. The
+                    count is re-checked when the action runs, and the action is refused if it
+                    has changed.
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="overflow-x-auto">
+                <table className="mt-4 w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-300 text-slate-500">
+                      <th scope="col" className={`px-1.5 py-2 ${STICKY_CELL}`}>
+                        <input
+                          type="checkbox"
+                          {...{ [SELECT_PAGE_MARKER]: "" }}
+                          aria-label={`Select all ${noSendList.rows.length} contacts on this page`}
+                          className="h-4 w-4 align-middle"
+                        />
+                      </th>
+                      <th className="px-1.5 py-2">Contact</th>
+                      <th className="px-1.5 py-2">Company</th>
+                      <th className="px-1.5 py-2">Status</th>
+                      <th className="px-1.5 py-2">Added (UTC)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {noSendList.rows.map((recipient) => (
+                      <tr key={recipient.id} className="border-b border-slate-100">
+                        {/* The same `aria-label` shape as the send rows'
+                            "Select the send to …", so a screen-reader
+                            operator hears what the box takes rather than
+                            "checkbox" five times. */}
+                        <td className={`px-1.5 py-2 align-top ${STICKY_CELL}`}>
+                          <input
+                            type="checkbox"
+                            name={SELECTED_ID_PARAM}
+                            value={recipient.id}
+                            aria-label={`Select the contact ${recipient.email}`}
+                            className="h-4 w-4"
+                          />
+                        </td>
+                        <td className="px-1.5 py-2">
+                          {recipient.email}
+                          {recipient.fullName ? (
+                            <span className="text-slate-500"> · {recipient.fullName}</span>
+                          ) : null}
+                        </td>
+                        <td className="px-1.5 py-2">
+                          {recipient.companyName ?? <span className="text-slate-400">—</span>}
+                        </td>
+                        {/* #50 §6: "shown as rows with status 'No send yet'".
+                            A constant, not a blank cell — the whole bug was
+                            that nothing said anything about these contacts. */}
+                        <td
+                          className="px-1.5 py-2 font-medium whitespace-nowrap text-amber-700"
+                          title={NO_SEND_STATUS_TITLE}
+                        >
+                          {NO_SEND_STATUS_LABEL}
+                        </td>
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          <span title={recipient.createdAt.toISOString()}>
+                            {utcShort(recipient.createdAt)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </form>
+
+            {pageCount > 1 ? (
+              <nav className="mt-4 flex items-center gap-4 text-xs" aria-label="Pagination">
+                {applied.page > 1 ? (
+                  <Link href={hrefHere(applied.page - 1)} className="text-blue-700" rel="prev">
+                    ← Newer
+                  </Link>
+                ) : (
+                  <span className="text-slate-400">← Newer</span>
+                )}
+                <span className="text-slate-700">
+                  Page {applied.page} of {pageCount}
+                </span>
+                {applied.page < pageCount ? (
+                  <Link href={hrefHere(applied.page + 1)} className="text-blue-700" rel="next">
+                    Older →
+                  </Link>
+                ) : (
+                  <span className="text-slate-400">Older →</span>
+                )}
+              </nav>
+            ) : null}
+          </section>
+        )
+      ) : null}
     </main>
   );
 }
