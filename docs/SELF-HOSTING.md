@@ -412,11 +412,15 @@ What you take on:
   still active — "Clear all filters" resets it.
 - **Selecting rows, and acting on them**: every row has a checkbox on the
   left; the box in the header takes the whole page (and shows a dash when
-  only some of it is ticked), and shift-clicking takes a range. Once a page
-  is ticked, a box appears offering **all** the sends that match the current
-  filter — that choice carries the filter rather than the ids, and the
-  server re-counts it when the action runs and **refuses** if the number has
-  moved since you confirmed it, rather than acting on a set you did not
+  only some of it is ticked), and shift-clicking takes a range. Whenever the
+  filter matches more sends than fit on one page, a box under the Actions row
+  offers **all** the sends that match the current filter: it is there from the
+  moment the page loads, with nothing ticked, and what appears once you tick a
+  full page is the line of text above it pointing at it. Ticking that box
+  **wins over any rows you ticked** — the bar says so, and so does the server
+  — and the choice carries the filter rather than the ids, so the server
+  re-counts it when the action runs and **refuses** if the number has moved
+  since you confirmed it, rather than acting on a set you did not
   choose. Changing a filter, searching or turning the page clears the
   selection, and the screen says so. Rows that are already signed or
   superseded can still be selected and carry a *Skipped:* chip saying why a

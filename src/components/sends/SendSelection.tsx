@@ -48,7 +48,16 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { SELECT_PAGE_MARKER, SELECTED_ID_PARAM } from "@/lib/sends/selectionForm";
+// What the bar SAYS is a pure function, not an expression down in the JSX:
+// this component is invisible to the screen tests (walkTree does not invoke
+// function components), so a sentence written here is a sentence nothing can
+// check. See the header of that module.
+import { describeSelection, type SelectionBarReading } from "@/lib/sends/selectionBar";
+import {
+  SELECT_ALL_MATCHING_PARAM,
+  SELECT_PAGE_MARKER,
+  SELECTED_ID_PARAM,
+} from "@/lib/sends/selectionForm";
 
 export function SelectionBar({
   pageSize,
@@ -60,7 +69,9 @@ export function SelectionBar({
   total: number;
 }) {
   const anchor = useRef<HTMLSpanElement | null>(null);
-  const [count, setCount] = useState(0);
+  const [reading, setReading] = useState<SelectionBarReading>(() =>
+    describeSelection({ ticked: 0, allMatching: false, pageSize, total }),
+  );
 
   useEffect(() => {
     const form = anchor.current?.closest("form");
@@ -71,14 +82,32 @@ export function SelectionBar({
     ];
     const headerBox = (): HTMLInputElement | null =>
       form.querySelector<HTMLInputElement>(`input[${SELECT_PAGE_MARKER}]`);
+    /**
+     * The "select all that match this filter" box — present only when the
+     * filter matches more than one page, so this is legitimately null.
+     *
+     * It has to be read here because the SERVER reads it: `parseSendSelection`
+     * lets it win over the ids a browser submits beside it, so a bar derived
+     * from the row boxes alone would name a different set than the one the
+     * action runs on.
+     */
+    const allBox = (): HTMLInputElement | null =>
+      form.querySelector<HTMLInputElement>(`input[name="${SELECT_ALL_MATCHING_PARAM}"]`);
 
     /** Where the last plain click landed — the point a shift-click extends from. */
     let rangeAnchor: number | null = null;
 
-    /** Mirror the DOM into the count, and into the header box's THREE states. */
+    /** Mirror the DOM into the sentence, and into the header box's THREE states. */
     const sync = (boxes: HTMLInputElement[]): void => {
       const ticked = boxes.filter((box) => box.checked).length;
-      setCount(ticked);
+      setReading(
+        describeSelection({
+          ticked,
+          allMatching: allBox()?.checked === true,
+          pageSize,
+          total,
+        }),
+      );
       const header = headerBox();
       if (header !== null) {
         header.checked = ticked > 0 && ticked === boxes.length;
@@ -111,8 +140,11 @@ export function SelectionBar({
 
       const index = boxes.indexOf(target);
       if (index === -1) {
-        // The "all that match this filter" checkbox: no row state to touch,
-        // but the bar re-reads so its count stays honest.
+        // The "all that match this filter" checkbox: no row state to touch —
+        // ticking it does NOT tick the page, because the two modes are
+        // alternatives on the wire and unticking it has to give the operator
+        // their rows back. `click` fires after the browser flipped it, so the
+        // re-read below switches the sentence into (or out of) matching mode.
         sync(boxes);
         return;
       }
@@ -129,10 +161,16 @@ export function SelectionBar({
       sync(boxes);
     };
 
-    /** Clear is a real `<button type="reset">`; the browser unticks the boxes. */
+    /**
+     * Clear is a real `<button type="reset">`; the browser unticks the boxes.
+     *
+     * `reset` fires BEFORE the form is reset, so the DOM still holds the old
+     * ticks here and the zero state is written rather than read — including
+     * the all-that-match box, which the reset also clears.
+     */
     const onReset = (): void => {
       rangeAnchor = null;
-      setCount(0);
+      setReading(describeSelection({ ticked: 0, allMatching: false, pageSize, total }));
       const header = headerBox();
       if (header !== null) {
         header.checked = false;
@@ -142,37 +180,22 @@ export function SelectionBar({
 
     form.addEventListener("click", onClick);
     form.addEventListener("reset", onReset);
-    // A back-navigation can restore ticked boxes, so read the DOM once on
-    // mount rather than assuming the server-rendered zero.
+    // A back-navigation can restore ticked boxes — the all-that-match box
+    // included — so read the DOM once on mount rather than assuming the
+    // server-rendered zero.
     sync(rowBoxes());
     return () => {
       form.removeEventListener("click", onClick);
       form.removeEventListener("reset", onReset);
     };
-  }, []);
+  }, [pageSize, total]);
 
-  // Phrased as an instruction while nothing is selected, not as a claim: a
-  // client component still renders on the server, so this is also what an
-  // operator with JavaScript off reads for the whole life of the page, and
-  // "Nothing selected" there would be false the moment they ticked a box.
-  if (count === 0) {
-    return (
-      <span ref={anchor} className="text-slate-700">
-        Tick a row, or the header box to take all {pageSize} on this page
-      </span>
-    );
-  }
+  // Which sentence, and whether it is a claim or an instruction, is decided
+  // in selectionBar.ts; all that is left here is where the emphasis goes.
   return (
-    <span ref={anchor} className="text-slate-900">
-      <strong>{count} selected</strong>
-      {/* #50's banner — "50 selected. Select all 214 sends that match this
-          filter." — which is only worth saying once the page really is full.
-          The CHECKBOX it points at is server-rendered below the bar, so the
-          wider set is reachable with JavaScript off; this is the half that
-          needs live state. */}
-      {count === pageSize && total > pageSize
-        ? ` · that is every send on this page, and ${total} match this filter — the box below takes all of them`
-        : ""}
+    <span ref={anchor} className={reading.emphasised ? "text-slate-900" : "text-slate-700"}>
+      {reading.emphasised ? <strong>{reading.headline}</strong> : reading.headline}
+      {reading.detail}
     </span>
   );
 }
