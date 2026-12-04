@@ -168,17 +168,42 @@ export function parseSendSelection(params: URLSearchParams): ParsedSendSelection
 /**
  * Why a bulk action must skip a row, in the operator's words.
  *
- * Shared by both list subjects: `signed` and `superseded` are reasons a SEND
- * is skipped (`bulkSkipReason`), `hasSend` is the one reason a contact on the
- * "No send yet" list is (`noSendSkipReason`). One type because #51, #52 and
- * #54 each act over both subjects and render this the same way in both.
+ * Shared by both list subjects AND by each action's own extra rules:
+ * `signed` and `superseded` are reasons a SEND is skipped by any bulk action
+ * (`bulkSkipReason`), `hasSend` is the one reason a contact on the "No send
+ * yet" list is (`noSendSkipReason`), and `alreadySent` / `inFlight` /
+ * `noAddress` are bulk "Send now"'s own three (`sendNowSkipReason` in
+ * ./sendNow.ts). ONE type because #51, #52 and #54 each act over these
+ * subjects and render this the same way in all of them — a second skip type
+ * per action would be a second chip to keep in step with this one.
  */
 export type BulkSkipReason = {
-  code: "signed" | "superseded" | "hasSend";
+  code: "signed" | "superseded" | "hasSend" | "alreadySent" | "inFlight" | "noAddress";
   /** The row's chip. */
   label: string;
   /** The chip's title attribute — why, in a sentence. */
   title: string;
+};
+
+/**
+ * Each code in two or three words, for a COUNT BREAKDOWN rather than a chip.
+ *
+ * GH #51 asks a confirm screen for "2 skipped (already sent: 1, superseded:
+ * 1)", which needs the reason as a noun phrase and not as the row's own
+ * sentence — `label` already starts with "Skipped:", so "(Skipped: already
+ * sent: 1)" would read as a stutter.
+ *
+ * An exhaustive `Record` on purpose: a seventh code added to the union
+ * without a name here fails typecheck, rather than reaching an operator as
+ * `undefined: 1`.
+ */
+export const BULK_SKIP_CODE_NAME: Record<BulkSkipReason["code"], string> = {
+  signed: "already signed",
+  superseded: "superseded",
+  hasSend: "now has a send",
+  alreadySent: "already sent",
+  inFlight: "already queued",
+  noAddress: "no usable address",
 };
 
 /**

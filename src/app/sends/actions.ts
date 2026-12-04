@@ -6,9 +6,13 @@
 
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { getEmailConfig } from "@/lib/email/config";
 import { supersededLinkRefusal } from "@/lib/sends/evidence";
 import { validateRecipientInput, type RecipientInput } from "@/lib/sends/fields";
 import { dispatchSend } from "@/lib/sends/msaEmail";
+import { planSendNow, runSendNow, sendNowSummary } from "@/lib/sends/sendNow";
+import { parseSendSelection, resolveSendSelection } from "@/lib/sends/selection";
+import { SEND_NOW_LIMIT } from "@/lib/sends/selectionForm";
 import { createSend, sendById } from "@/lib/sends/sends";
 import { isSupersededSend } from "@/lib/sends/superseded";
 import { activeConflict } from "@/lib/legal/authoring";
@@ -136,4 +140,66 @@ export async function resendAction(formData: FormData): Promise<void> {
     finish(`/sends/${sendId}`, false, `Could not re-send: ${dispatched.error}`);
   }
   finish(`/sends/${sendId}`, true, `Re-sent to ${send.recipient.email}.`);
+}
+
+/**
+ * Bulk "Send now" over the /sends selection (SHA-5945 / GH #51 §1).
+ *
+ * Submitted by the form on `/sends/send-now`, which is the confirm screen the
+ * operator has just read: the counts and the skipped rows it showed are a
+ * PREVIEW, and every gate is re-asked here. A server action is a POST
+ * endpoint on its page's path (see the AUTH note above), so this action has to
+ * stand on its own against a hand-made post that never saw the screen.
+ *
+ * Four gates, in order, each of which leaves the batch entirely undone:
+ *   - `requireOperator()`.
+ *   - `getEmailConfig()`, RE-CHECKED here. The confirm screen renders no
+ *     submit button while email is unconfigured, and a missing button is not
+ *     a gate.
+ *   - `parseSendSelection` — the selection travels in the form fields under
+ *     the same two names the list's checkboxes use, so there is one wire
+ *     contract and one parser for both this and "Copy emails".
+ *   - `resolveSendSelection(…, SEND_NOW_LIMIT)` — the shared gate: it refuses
+ *     an empty selection, more ids than a page can hold, a count that has
+ *     moved since the operator confirmed it (twice: before and after the row
+ *     fetch), and a set over the cap, naming both numbers.
+ *
+ * Then `runSendNow`, which re-reads the per-send rules immediately before
+ * each dispatch and isolates each recipient. Nothing writes a `sent` event:
+ * `dispatchSend` → `projectDeliverySignals` → `appendSendEvent` stays the
+ * only path, so a bulk send produces exactly the events, webhooks and trail a
+ * single send does.
+ */
+export async function sendNowAction(formData: FormData): Promise<void> {
+  await requireOperator("/sends");
+
+  // The form's fields, read as the query parameters they mirror. The confirm
+  // screen renders the selection it was given back as hidden inputs, so this
+  // is the same `?id=…&id=…` / `?all=214` the list form submitted, and
+  // `parseSendSelection` is the same parser the screen resolved it with.
+  const params = new URLSearchParams();
+  for (const [name, value] of formData.entries()) {
+    if (typeof value === "string") params.append(name, value);
+  }
+
+  const parsed = parseSendSelection(params);
+  if (!parsed.ok) {
+    finish("/sends", false, parsed.error);
+  }
+  const email = await getEmailConfig();
+  if (!email.configured) {
+    finish("/sends", false, `Nothing was sent. ${email.reason}`);
+  }
+  const resolved = await resolveSendSelection(parsed.selection, SEND_NOW_LIMIT);
+  if (!resolved.ok) {
+    finish("/sends", false, resolved.error);
+  }
+
+  const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
+  const mspName = identity?.name ?? null;
+  const outcome = await runSendNow(await planSendNow(resolved.sends), (send) =>
+    dispatchSend(send, mspName),
+  );
+  const summary = sendNowSummary(outcome);
+  finish("/sends", summary.ok, summary.message);
 }

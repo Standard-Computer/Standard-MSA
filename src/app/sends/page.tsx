@@ -50,6 +50,7 @@ import {
   SELECT_ALL_MATCHING_PARAM,
   SELECT_PAGE_MARKER,
   SELECTED_ID_PARAM,
+  SEND_NOW_PATH,
 } from "@/lib/sends/selectionForm";
 import { isVoidedLink } from "@/lib/sends/superseded";
 import { requireOperator } from "@/lib/auth/page";
@@ -624,10 +625,17 @@ export default async function SendsPage({
                 Clear
               </button>
               {/* A real disclosure widget, so the menu needs no JavaScript
-                  either. Only "Copy emails" does anything in this card; the
-                  three bulk actions #50 is the foundation for are rendered
-                  DISABLED and named with their issue, rather than left out,
-                  so the menu an operator is promised is the menu they see. */}
+                  either. "Copy emails" and "Send now" are real; the two bulk
+                  actions still to come are rendered DISABLED and named with
+                  their issue, rather than left out, so the menu an operator
+                  is promised is the menu they see.
+
+                  TWO DESTINATIONS, ONE FORM (SHA-5945 / GH #51 §1): the
+                  Send now button carries `formAction`, so both submits read
+                  the same checkboxes through the same parser and cannot
+                  disagree about what was selected. The default submit stays
+                  "Copy emails" — the harmless one — which is also what a
+                  stray Enter keypress in the form does. */}
               <details className="relative">
                 <summary className="cursor-pointer rounded border border-slate-300 px-2 py-1 text-slate-700">
                   Actions
@@ -640,8 +648,15 @@ export default async function SendsPage({
                   >
                     Copy emails
                   </button>
+                  <button
+                    type="submit"
+                    formAction={SEND_NOW_PATH}
+                    className="w-full rounded border border-slate-900 px-2 py-1 text-left text-slate-900"
+                    title="Shows what a bulk send would do — how many would be sent, and which rows are skipped and why — and sends nothing until you confirm on that screen."
+                  >
+                    Send now
+                  </button>
                   {[
-                    ["Send now", "GH #51"],
                     ["Enable reminders", "GH #52"],
                     ["Send as a letter", "GH #54"],
                   ].map(([label, issue]) => (
