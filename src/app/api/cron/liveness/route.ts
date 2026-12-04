@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { cronGuard } from "@/lib/cron/guard";
 import { prisma } from "@/lib/db";
 import { legalSettings } from "@/lib/legal/settings";
 import { getAlertSender } from "@/lib/liveness/delivery";
@@ -13,20 +14,22 @@ import { purgeCutoff } from "@/lib/visits/visits";
 // configured retention as long as any cron is wired.
 export const dynamic = "force-dynamic";
 
-function authorized(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  const header = req.headers.get("authorization");
-  if (header === `Bearer ${secret}`) return true;
-  // ?secret= is accepted for crontab-friendliness; the README warns that a
-  // URL-borne secret lands in proxy logs and recommends the header form.
-  return req.nextUrl.searchParams.get("secret") === secret;
-}
-
 export async function GET(req: NextRequest) {
-  if (!authorized(req)) {
-    return Response.json({ error: "unauthorized" }, { status: 401 });
-  }
+  // The guard is `cronGuard()` (SHA-5898 / GH #52 § 3), shared with the other
+  // three cron routes. Two things about this route changed in that
+  // extraction, both deliberate:
+  //
+  //   - An unset CRON_SECRET now answers 503 "cron routes are disabled"
+  //     rather than 401. It is the same mistake the other routes already
+  //     reported that way, and 401 had this route's own cron retrying
+  //     forever against a door that was never going to open.
+  //   - The comparison is constant-time. It used to be `===`.
+  //
+  // `?secret=` survives, because README § Liveness monitor documents the
+  // one-liner that way and crontabs are already written against it — now
+  // compared in constant time like the header form.
+  const refusal = cronGuard(req, { allowQueryParamSecret: true });
+  if (refusal) return refusal;
 
   const settings = await legalSettings();
 
