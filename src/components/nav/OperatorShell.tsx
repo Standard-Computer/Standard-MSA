@@ -37,10 +37,11 @@ import {
 /**
  * The glyph for each nav icon: a 24×24 stroke path on `currentColor`.
  *
- * Hand-written rather than pulled from an icon package — the rail needs ten
- * shapes and this repo ships self-hosted, so a dependency for ten `<path d>`
- * strings would be a worse trade. Keyed as a Record on NavIcon, so a new
- * link with an unknown icon fails typecheck rather than rendering a blank.
+ * Hand-written rather than pulled from an icon package — the rail needs a
+ * handful of shapes and this repo ships self-hosted, so a dependency for that
+ * many `<path d>` strings would be a worse trade. Keyed as a Record on
+ * NavIcon, so a new link with an unknown icon fails typecheck rather than
+ * rendering a blank.
  */
 const ICON_PATHS: Record<NavIcon, readonly string[]> = {
   dashboard: ["M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
@@ -49,6 +50,14 @@ const ICON_PATHS: Record<NavIcon, readonly string[]> = {
   visits: ["M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z", "M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"],
   publicSite: ["M12 3a9 9 0 100 18 9 9 0 000-18z", "M3.5 9h17M3.5 15h17", "M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"],
   email: ["M3 5.5h18v13H3z", "M3 6.5l9 6 9-6"],
+  // A snail: shell plus body and antennae. Reads as "post", which is what
+  // Stannp does, and is distinct from `email`'s envelope at rail size.
+  snailMail: [
+    "M13 17a5 5 0 100-10 5 5 0 000 10z",
+    "M13 12a1.6 1.6 0 10.01 0",
+    "M8 17H4.5a1.5 1.5 0 010-3H6",
+    "M17 7.5l2-2M19.5 5.5a1 1 0 100-2 1 1 0 000 2z",
+  ],
   documents: ["M7 3h7l5 5v13H7z", "M14 3v5h5", "M10 13h6M10 17h6"],
   sends: ["M21 3L3 10.5l7.5 3L13.5 21z", "M21 3l-10.5 10.5"],
   api: ["M8.5 4C5.5 6 5.5 10 7.5 12c-2 2-2 6 1 8", "M15.5 4c3 2 3 6 1 8 2 2 2 6-1 8", "M12 10v4"],

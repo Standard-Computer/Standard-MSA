@@ -13,6 +13,10 @@
 //                            AppEncryptionKey, EmailCredentialAudit (no value column)
 //   SHA-2959 sends        -> Recipient, Send, SendEvent, AcceptanceRecord, UpdateNotice
 //   SHA-2960 API          -> ApiKey
+//   SHA-5896 snail mail   -> IntegrationCredential (same ciphertext shape as
+//                            EmailCredential, keyed by integration slug),
+//                            IntegrationCredentialAudit (no value column),
+//                            StannpSettings, StannpTemplateMap
 // Schema changes are add-only (company standing bar).
 
 generator client {
@@ -100,6 +104,10 @@ model LegalDocument {
   createdAt DateTime               @default(now())
   updatedAt DateTime               @updatedAt
   versions  LegalDocumentVersion[]
+  // SHA-5896 / GH #53: the Stannp letter template mapped to this agreement,
+  // if the operator has mapped one. Prisma requires the back-relation field;
+  // it adds no column and no SQL, and nothing in the legal module reads it.
+  stannpTemplate StannpTemplateMap?
 }
 
 model LegalDocumentVersion {
@@ -504,4 +512,96 @@ model EmailCredentialAudit {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// ── Snail Mail / Stannp (SHA-5896, GH #53) ──────────────────────────────────
+//
+// A NON-email integration credential, in its own table rather than bolted
+// into EmailCredential. Same shape, same encryption, same audit discipline —
+// the policy is shared as code (src/lib/secrets/store.ts), not as a table.
+// Two tables rather than one because the key column means a different thing:
+// EmailCredential.provider is an email-registry slug validated against
+// PROVIDER_SECRET_FIELD, and a `stannp` row in there would be a credential
+// every email read path has to learn to skip.
+
+/**
+ * One stored credential per integration slug. Only `stannp` is valid today
+ * (src/lib/secrets/integration.ts's INTEGRATION_SLUGS); the column is a slug
+ * rather than an enum so a second integration is an add-only change.
+ *
+ * No plaintext column, and no column that could hold one. `last4` is the
+ * UI's presence hint and is empty for secrets shorter than 8 characters.
+ */
+model IntegrationCredential {
+  slug       String   @id // stannp — matches INTEGRATION_SLUGS
+  algorithm  String // "aes-256-gcm"
+  iv         String // base64url, 12 bytes, fresh per write
+  authTag    String // base64url, 16 bytes
+  ciphertext String // base64url
+  last4      String // last 4 chars of the plaintext, "" when too short to hint
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Append-only trail of integration credential changes, the exact counterpart
+// of EmailCredentialAudit and for the same reason: NO value column of any
+// kind — not the plaintext, not the ciphertext, not a hash. "Never store the
+// value" is strongest when there is nowhere to put it, and
+// tests/snailmail/credentials-db.test.ts asserts the column list so adding
+// one fails.
+model IntegrationCredentialAudit {
+  id        Int      @id @default(autoincrement())
+  actor     String // the operator role; one operator per instance
+  action    String // set|replace|clear
+  slug      String // stannp
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/**
+ * The Snail Mail settings singleton (GH #53 § 1). NON-SECRET by construction:
+ * the API key lives in IntegrationCredential, and nothing here is a value an
+ * operator would mind in a backup.
+ *
+ * Singleton the way LegalSettings is one — `findFirst({ orderBy: { id } })`
+ * plus create-on-first-write (src/lib/snailmail/settings.ts) — rather than a
+ * second convention with a fixed primary key.
+ *
+ * NO base-URL column, deliberately. The region is a code constant
+ * (STANNP_BASE_URL), because an operator-supplied base URL is a place to send
+ * the API key that this app gets to choose, and choosing it once in code is
+ * the whole mitigation.
+ */
+model StannpSettings {
+  id             Int      @id @default(autoincrement())
+  enabled        Boolean  @default(false)
+  // Default ON: live mode must be a deliberate switch, never a default or an
+  // accident of a missing row. A letter costs real money and cannot be
+  // un-posted, so the safe value is also the default value.
+  testMode       Boolean  @default(true)
+  defaultAddons  String? // e.g. "FIRST_CLASS" — passed through to Stannp verbatim
+  defaultTags    String? // operator's own tags, passed through verbatim
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/**
+ * One row per agreement: which prebuilt Stannp template holds that document's
+ * cover letter plus body, and which published version the operator attests
+ * the template currently contains.
+ *
+ * `confirmedVersion` is an ATTESTATION, not a derivation. Nothing in this app
+ * can read what a Stannp template says, so the operator states it; a null
+ * means "not attested", which #54 can surface rather than guess.
+ */
+model StannpTemplateMap {
+  id               Int           @id @default(autoincrement())
+  documentId       Int           @unique
+  document         LegalDocument @relation(fields: [documentId], references: [id])
+  stannpTemplateId Int
+  label            String
+  confirmedVersion Int?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 }

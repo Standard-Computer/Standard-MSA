@@ -138,6 +138,9 @@ test("the nav lists every module GH #17 asked for", () => {
     ["/visits", "Visitor log"],
     ["/legal", "Public /legal site"],
     ["/settings/email", "Email delivery"],
+    // SHA-5896 / GH #53: not one of AC 2's seven, but held here for the same
+    // reason they are — a rename that loses the module shows up in review.
+    ["/settings/snail-mail", "Snail mail"],
     ["/documents", "Documents"],
     ["/sends", "MSA sends"],
     ["/settings/api", "API"],
@@ -226,6 +229,7 @@ test("the nav renders on every operator screen", () => {
     "/sends/notices",
     "/sends/12",
     "/settings/email",
+    "/settings/snail-mail",
     "/settings/api",
     "/settings/identity",
     // Classified by UNMATCHED: an unknown console path keeps its chrome.
@@ -244,6 +248,7 @@ test("the current section is the most specific match", () => {
   assert.equal(activeNavHref("/sends/12"), "/sends");
   assert.equal(activeNavHref("/sends/notices"), "/sends");
   assert.equal(activeNavHref("/settings/email"), "/settings/email");
+  assert.equal(activeNavHref("/settings/snail-mail"), "/settings/snail-mail");
   assert.equal(activeNavHref("/settings/api"), "/settings/api");
   assert.equal(activeNavHref("/settings/identity"), "/settings/identity");
   assert.equal(activeNavHref("/visits"), "/visits");
@@ -266,11 +271,18 @@ test("every home dashboard card links to a nav destination", () => {
     assert.equal(classifyPath(card.href).kind, "operator", `${card.title} is operator-only`);
   }
   // The six modules the v0 home page showed are all still there — two of them
-  // (/legal site, Email delivery) are the ones that had href: null.
-  assert.equal(MODULE_CARDS.length, 6);
+  // (/legal site, Email delivery) are the ones that had href: null — plus
+  // Snail mail (SHA-5896, GH #53).
+  //
+  // Retargeted from 6 to 7 when Snail mail landed, deliberately kept as an
+  // EXACT count rather than a `>=`: the rule this pins is "no module card may
+  // quietly disappear", and a lower bound would stop pinning it. The titles
+  // below are what names WHICH cards must be present.
+  assert.equal(MODULE_CARDS.length, 7);
   const titles = MODULE_CARDS.map((c) => c.title);
   assert.ok(titles.includes("/legal site"));
   assert.ok(titles.includes("Email delivery"));
+  assert.ok(titles.includes("Snail mail"));
 });
 
 test("the home page renders MODULE_CARDS rather than its own list", () => {
