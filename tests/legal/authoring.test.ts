@@ -9,14 +9,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DEFAULT_DOCUMENT_KIND,
   DOCUMENT_KIND_LABELS,
+  DOCUMENT_KIND_MAX_LENGTH,
   DOCUMENT_SLUG_RE,
+  OTHER_KIND_NEEDS_A_NAME,
+  OTHER_KIND_OPTION,
   documentKindLabel,
   isValidDocumentSlug,
   nextVersionNumber,
   openDraft,
+  resolveDocumentKind,
   serializeVersionDefaults,
 } from "../../src/lib/legal/authoringRules";
+import { EXCLUSIVE_KINDS, isExclusiveKind } from "../../src/lib/legal/authoring";
 import { STARTER_TEMPLATES, starterTemplate, TEMPLATE_DISCLAIMER } from "../../src/lib/legal/templates";
 import {
   hasRawTokens,
@@ -69,11 +75,181 @@ test("serializeVersionDefaults round-trips through parseVersionDefaults, lowerca
   assert.deepEqual(parseVersionDefaults(stored), { payment_terms_days: "30", n: "x" });
 });
 
-test("kind labels: known kinds get prose, unknown kinds pass through", () => {
+test("kind labels: known kinds get prose, unknown kinds are titleized", () => {
   assert.equal(documentKindLabel("msa"), "Master Service Agreement");
   assert.equal(documentKindLabel("hipaa-baa"), "HIPAA Business Associate Agreement");
   assert.equal(documentKindLabel("website-terms"), "Website Terms of Use");
-  assert.equal(documentKindLabel("nda"), "nda");
+  // SHA-5946 / GH #48 §B4. A custom kind is stored as kebab and read back as
+  // a title, so a document an operator created as "Statement of Work" is not
+  // labelled "statement-of-work" on /documents and in the API. This replaces
+  // the old raw pass-through (`documentKindLabel("nda") === "nda"`), which
+  // was the behaviour before a custom kind could be created at all.
+  assert.equal(documentKindLabel("nda"), "Nda");
+  assert.equal(documentKindLabel("statement-of-work"), "Statement of Work");
+  // Small words stay lowercase unless they open the title.
+  assert.equal(documentKindLabel("terms-of-service"), "Terms of Service");
+  assert.equal(documentKindLabel("of-counsel-agreement"), "Of Counsel Agreement");
+  assert.equal(documentKindLabel("the-big-one"), "The Big One");
+  assert.equal(documentKindLabel("data-processing-addendum"), "Data Processing Addendum");
+  // GH #48 §B5: documents created before this lane already carry `other`.
+  // It titleizes on its own, which is why `other` is deliberately NOT a
+  // DOCUMENT_KIND_LABELS entry — a known kind would make it reusable.
+  assert.equal(documentKindLabel("other"), "Other");
+  assert.equal(DOCUMENT_KIND_LABELS.other, undefined);
+  // A degenerate stored value still renders as itself rather than as "".
+  assert.equal(documentKindLabel(""), "");
+  assert.equal(documentKindLabel("---"), "---");
+  // A kind is data: an Object prototype key must not reach the label table.
+  assert.equal(documentKindLabel("constructor"), "Constructor");
+});
+
+// ── Custom kinds (SHA-5946 / GH #48 Part B) ─────────────────────────────────
+
+/** The stored kind for a posted Kind select + custom box, or the refusal. */
+function kindOf(selected: string, custom?: string): string {
+  const result = resolveDocumentKind(selected, custom);
+  return result.ok ? result.kind : `REJECTED: ${result.message}`;
+}
+
+test("a typed kind normalizes to lowercase-kebab, like a slug", () => {
+  assert.equal(kindOf("Statement of Work"), "statement-of-work");
+  // Punctuation and whitespace runs collapse to ONE hyphen, and the edges
+  // are stripped — a stored kind is a label, so it must never carry its
+  // typing artefacts.
+  assert.equal(kindOf("  Statement   of  Work  "), "statement-of-work");
+  assert.equal(kindOf("Non-Disclosure / Confidentiality"), "non-disclosure-confidentiality");
+  assert.equal(kindOf("SOW #12 (2026)"), "sow-12-2026");
+  assert.equal(kindOf("—Addendum—"), "addendum");
+  assert.equal(kindOf("Übergabe"), "bergabe");
+  // Already-kebab input is left alone, which is what the API posts.
+  assert.equal(kindOf("statement-of-work"), "statement-of-work");
+});
+
+test("a typed kind is capped at 40 characters and never ends in a hyphen", () => {
+  const long = "Extremely Long Professional Services Agreement For Enterprises";
+  const stored = kindOf(long);
+  assert.equal(stored.length, DOCUMENT_KIND_MAX_LENGTH);
+  assert.equal(stored, "extremely-long-professional-services-agr");
+  assert.doesNotMatch(stored, /-$/);
+  // The cut landing exactly ON a hyphen is the case the second strip exists
+  // for. This name's kebab is 41 characters with a hyphen at index 39, so a
+  // plain truncate would store "…-schedule-one-" — a trailing hyphen in a
+  // label, and in a value the UI echoes back.
+  const onHyphen = "Managed Services Agreement Schedule One A";
+  assert.equal(kindOf(onHyphen), "managed-services-agreement-schedule-one");
+  assert.doesNotMatch(kindOf(onHyphen), /-$/);
+  assert.equal(kindOf(onHyphen).length, 39, "the exposed hyphen must be stripped, not kept");
+  // Every normalized kind is a legal kebab label.
+  for (const raw of [long, onHyphen, "A".repeat(200), "x y ".repeat(40)]) {
+    assert.match(kindOf(raw), /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/, `${raw} normalized badly`);
+    assert.ok(kindOf(raw).length <= DOCUMENT_KIND_MAX_LENGTH);
+  }
+});
+
+test("a name with nothing to build a kind from is refused, not defaulted", () => {
+  // The failure mode this guards: choosing "Other…" and typing punctuation
+  // must ask the operator again, never quietly create an MSA.
+  for (const raw of ["!!!", "   ", "---", "###", "   /// "]) {
+    const result = resolveDocumentKind(OTHER_KIND_OPTION, raw);
+    assert.equal(result.ok, false, `"${raw}" must be refused`);
+    assert.notEqual(result.ok ? "" : result.message.trim(), "");
+  }
+  // And the message names what is wrong rather than restating the rule only.
+  const punctuation = resolveDocumentKind(OTHER_KIND_OPTION, "!!!");
+  assert.match(punctuation.ok ? "" : punctuation.message, /no letters or digits/);
+  const blank = resolveDocumentKind(OTHER_KIND_OPTION, "");
+  assert.equal(blank.ok ? "" : blank.message, OTHER_KIND_NEEDS_A_NAME);
+  assert.match(blank.ok ? "" : blank.message, /Statement of Work/);
+});
+
+test("`other` is never stored, by any path", () => {
+  // GH #48's acceptance line. Three doors, one answer: the select's
+  // sentinel with an empty box, the sentinel with "Other" typed into it, and
+  // an API caller posting `kind: "other"` directly.
+  for (const [selected, custom] of [
+    [OTHER_KIND_OPTION, ""],
+    [OTHER_KIND_OPTION, "Other"],
+    [OTHER_KIND_OPTION, "  OTHER  "],
+    ["other", undefined as unknown as string],
+    ["Other", undefined as unknown as string],
+    ["OTHER", undefined as unknown as string],
+  ]) {
+    const result = resolveDocumentKind(selected, custom);
+    assert.equal(result.ok, false, `kind="${selected}" custom="${custom}" must be refused`);
+    assert.equal(result.ok ? "" : result.message, OTHER_KIND_NEEDS_A_NAME);
+  }
+  // Nothing else normalizes INTO the sentinel either.
+  assert.equal(kindOf("Others"), "others");
+  assert.equal(kindOf("Other Agreement"), "other-agreement");
+});
+
+test("a typed name matching a known kind is stored as that kind, with a message", () => {
+  // The reason, from GH #48 §B3: `msa` is the one EXCLUSIVE kind, so a
+  // second master agreement under a second spelling would escape the
+  // one-in-force rule at publish time.
+  const msa = resolveDocumentKind(OTHER_KIND_OPTION, "Master Service Agreement");
+  assert.equal(msa.ok && msa.kind, "msa");
+  assert.equal(msa.ok && msa.note, "Created as the Master Service Agreement kind.");
+  assert.ok(isExclusiveKind(msa.ok ? msa.kind : ""), "the alias must land on the exclusive kind");
+
+  // Derived from DOCUMENT_KIND_LABELS in both directions — its keys and its
+  // labels through the same normalizer — so this holds for EVERY known kind
+  // and moves on its own when a label is renamed (GH #47 is queued to rename
+  // the MSA label; nothing here is hand-copied, so it follows).
+  for (const [kind, label] of Object.entries(DOCUMENT_KIND_LABELS)) {
+    const byLabel = resolveDocumentKind(OTHER_KIND_OPTION, label);
+    assert.equal(byLabel.ok && byLabel.kind, kind, `"${label}" must resolve to ${kind}`);
+    assert.equal(byLabel.ok && byLabel.note, `Created as the ${label} kind.`);
+    // Spelling and punctuation variants of the same label land there too.
+    const noisy = resolveDocumentKind(OTHER_KIND_OPTION, `  ${label.toUpperCase()}!  `);
+    assert.equal(noisy.ok && noisy.kind, kind);
+    // Picking the kind straight off the select is NOT an alias, so it says
+    // nothing — "Created as the … kind." on an ordinary MSA would be noise.
+    const direct = resolveDocumentKind(kind);
+    assert.equal(direct.ok && direct.kind, kind);
+    assert.equal(direct.ok && direct.note, null);
+  }
+
+  // No further aliasing: only the keys and the labels, nothing fuzzy.
+  assert.equal(kindOf("Master Service Agreement 2026"), "master-service-agreement-2026");
+  assert.equal(kindOf("MSA Addendum"), "msa-addendum");
+  const near = resolveDocumentKind(OTHER_KIND_OPTION, "Master Services Agreement");
+  assert.equal(near.ok && near.kind, "master-services-agreement");
+  assert.equal(near.ok && near.note, null);
+});
+
+test("a blank Kind still means the MSA, as it did before this lane", () => {
+  // POST /api/v1/documents documents `kind` as optional, so this default is
+  // a published contract and may not move.
+  assert.equal(kindOf(""), DEFAULT_DOCUMENT_KIND);
+  assert.equal(kindOf("   "), "msa");
+  const blank = resolveDocumentKind("");
+  assert.equal(blank.ok && blank.note, null);
+  // A custom value is IGNORED unless the sentinel was chosen — that is what
+  // lets /documents/new keep the box visible in server HTML for the no-JS
+  // path without it affecting a plain MSA submit.
+  assert.equal(kindOf("msa", "Statement of Work"), "msa");
+  assert.equal(kindOf("hipaa-baa", "Statement of Work"), "hipaa-baa");
+  assert.equal(kindOf("", "Statement of Work"), "msa");
+});
+
+test("every custom kind round-trips to a readable label", () => {
+  for (const typed of [
+    "Statement of Work",
+    "Non-Disclosure Agreement",
+    "Data Processing Addendum",
+    "SOW #12 (2026)",
+  ]) {
+    const result = resolveDocumentKind(OTHER_KIND_OPTION, typed);
+    assert.ok(result.ok, `${typed} must be storable`);
+    const label = documentKindLabel(result.ok ? result.kind : "");
+    assert.doesNotMatch(label, /-/, `${label} still reads as a slug`);
+    assert.match(label, /^[A-Z0-9]/, `${label} must start capitalised`);
+  }
+  // And a custom kind is NOT exclusive — only `msa` is (GH #48 §B5).
+  assert.equal(isExclusiveKind("statement-of-work"), false);
+  assert.equal(isExclusiveKind("other"), false);
+  assert.deepEqual([...EXCLUSIVE_KINDS], ["msa"]);
 });
 
 // ── Starter templates ───────────────────────────────────────────────────────
@@ -180,9 +356,12 @@ test("every starter template's kind has a label, and no code branches on one", (
     );
     assert.equal(documentKindLabel(t.kind), DOCUMENT_KIND_LABELS[t.kind]);
   }
-  // …and an unknown kind must still render as itself rather than fall over,
+  // …and an unknown kind must still render readably rather than fall over,
   // which is what makes an MSP's own document type work with no code change.
-  assert.equal(documentKindLabel("sla"), "sla");
+  // SHA-5946 / GH #48 §B4 titleizes it instead of passing the raw kebab
+  // through, so this asserts the label an operator now sees.
+  assert.equal(documentKindLabel("sla"), "Sla");
+  assert.equal(documentKindLabel("service-level-agreement"), "Service Level Agreement");
 });
 
 test("every template renders through the public pipeline with no raw tokens and no unset blanks", () => {

@@ -24,6 +24,7 @@ import {
   isValidDocumentSlug,
   nextVersionNumber,
   openDraft,
+  resolveDocumentKind,
   serializeVersionDefaults,
   DOCUMENT_SLUG_RULE,
 } from "./authoringRules";
@@ -39,26 +40,52 @@ export type CreateDocumentInput = {
   slug: string;
   title: string;
   kind: string;
+  /**
+   * The agreement name typed into /documents/new's custom-kind box. Read
+   * ONLY when `kind` is the "other" sentinel (SHA-5946 / GH #48 §B1), which
+   * is what lets the box sit visible in the server HTML for the no-JS path
+   * without affecting a plain MSA submit.
+   */
+  customKind?: string;
 };
 
-export type CreateDocumentResult = { ok: true; document: LegalDocument } | AuthoringFailure;
+export type CreateDocumentResult =
+  | {
+      ok: true;
+      document: LegalDocument;
+      /**
+       * Set when the typed kind landed on a known kind under another
+       * spelling ("Master Service Agreement" → `msa`), so the caller can
+       * tell the operator what was actually created. Null otherwise.
+       */
+      kindNote: string | null;
+    }
+  | AuthoringFailure;
 
 export async function createDocument(input: CreateDocumentInput): Promise<CreateDocumentResult> {
   const slug = input.slug.trim();
   const title = input.title.trim();
-  const kind = input.kind.trim() || "msa";
+  // The kind rules are pure and live in ./authoringRules.ts; running them
+  // HERE is what makes /documents/new and POST /api/v1/documents store the
+  // same thing for the same typed name (GH #48 §B3).
+  const resolvedKind = resolveDocumentKind(input.kind, input.customKind);
   if (!isValidDocumentSlug(slug)) {
     return { ok: false, reason: "invalid_input", message: DOCUMENT_SLUG_RULE };
   }
   if (title === "") {
     return { ok: false, reason: "invalid_input", message: "A title is required." };
   }
+  if (!resolvedKind.ok) {
+    return { ok: false, reason: "invalid_input", message: resolvedKind.message };
+  }
   const existing = await prisma.legalDocument.findUnique({ where: { slug } });
   if (existing) {
     return { ok: false, reason: "conflict", message: `A document with slug "${slug}" already exists.` };
   }
-  const document = await prisma.legalDocument.create({ data: { slug, title, kind } });
-  return { ok: true, document };
+  const document = await prisma.legalDocument.create({
+    data: { slug, title, kind: resolvedKind.kind },
+  });
+  return { ok: true, document, kindNote: resolvedKind.note };
 }
 
 export type DraftInput = {
