@@ -9,6 +9,7 @@
 // nothing else — gets an MSA out the door.
 
 import { z } from "zod";
+import { SEND_ORIGINS } from "@/lib/sends/origin";
 import { API_SCOPES } from "./keys";
 import { WEBHOOK_EVENT_TYPES } from "./webhooks";
 
@@ -148,6 +149,16 @@ export const SendSchema = z.object({
         "with a documentSlug naming one returns a conflict error. Reversible: republishing " +
         "the document puts it back in force and restores its links. An acceptance recorded " +
         "before the supersede is untouched and still readable at documentUrl.",
+    ),
+  origin: z
+    .enum(SEND_ORIGINS)
+    .nullable()
+    .describe(
+      "Which door created this send: \"operator\" for the /sends/new screen, \"api\" for " +
+        "POST /sends. Null means NOT RECORDED — a send created before this field existed — " +
+        "and is deliberately not read as \"operator\": no backfill ran, because a send is " +
+        "acceptance evidence and a guessed provenance on one would be a fact nobody " +
+        "observed. Add-only and read-only; set at creation and never changed.",
     ),
   document: z.object({ slug: z.string(), title: z.string(), version: z.int() }),
   contact: ContactSchema,

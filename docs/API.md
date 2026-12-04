@@ -66,7 +66,7 @@ curl -s -X POST -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
   -d '{"email":"client@example.com","name":"Dana Reyes","company":"Reyes Dental"}' \
   "$BASE/sends"
-# -> 201 { "id": 12, "status": "created",
+# -> 201 { "id": 12, "status": "created", "origin": "api",
 #          "documentUrl": "https://YOUR-INSTALL/msa/<unique-token>",
 #          "delivery": { "attempted": true, "ok": true, "error": null }, … }
 
@@ -108,10 +108,61 @@ Notes on `POST /sends`:
   of a signing page and accept, decline and re-send refuse. An acceptance
   recorded **before** the supersede is untouched: `acceptance` still reads,
   and that recipient's link still shows the copy they signed.
+- **`origin`** on every send object says which door created it:
+  `"operator"` for the `/sends/new` screen, `"api"` for `POST /sends`.
+  `null` means **not recorded** — a send created before this field existed
+  — and is deliberately *not* read as `"operator"`: nothing backfilled
+  those rows, because a send is acceptance evidence and a guessed
+  provenance on one would be a fact nobody observed. Set at creation and
+  never changed. The operator list shows it as a **Source** column and
+  renders `null` as "—".
 - A draft version is never sent — publishing is explicit
   (`POST /documents/{slug}/versions/{version}/publish`, optionally with
   `{"sendUpdateNotices": true}` to notify holders of older versions —
   notices are opt-in per request, never automatic).
+
+### Filtering `GET /sends` (SHA-5893 / GH #50)
+
+The operator list's filter chips are available as query parameters, and
+they are **the same predicates** — the screen, its per-chip counts and
+this endpoint all read one module (`src/lib/sends/filters.ts`), and a test
+asserts per filter that the SQL and the pure predicate select the
+identical set of ids. A chip an operator clicks and a parameter your tool
+sends cannot answer different questions.
+
+Each takes `true` or `false`. They **combine with AND**, and stack with
+`status`, `contactId`, `documentSlug`, `limit` and `offset`.
+
+| Parameter | Selects |
+|---|---|
+| `notSent=true` (or `sent=false`) | No `sent` event — no email has gone out. Where a `"deliver": false` create lands. |
+| `sent=true` (or `notSent=false`) | Has a `sent` event. |
+| `deliveryFailed=true` | The email bounced, or ran out of delivery attempts. |
+| `notOpened=true` (or `opened=false`) | Sent, and no open, click or page load. |
+| `notClicked=true` (or `clicked=false`) | Sent, and nobody reached the agreement. **A page load counts as a click**: the open pixel is unreliable, the recipient's page actually loading is not. |
+| `notSigned=true` (or `signed=false`) | No `AcceptanceRecord`. **Includes superseded sends** — an outstanding-signature list that drops them is wrong about who still owes you a signature. |
+| `signed=true` (or `notSigned=false`) | Has an `AcceptanceRecord`. |
+| `declined=true` | Declined, and not since signed. |
+| `superseded=true` | The agreement behind it was replaced, and it was never signed. |
+
+Two things worth knowing:
+
+- These are derived from the **event trail and the records**, never from
+  `status`. That column is a monotonic cache which folds `clicked` and
+  `viewed` onto `opened`, so it cannot answer "not clicked" at all.
+- A polarity with no filter behind it — `deliveryFailed=false`,
+  `declined=false`, `opened=true` — is a `validation_failed` **422**, not
+  a silently ignored parameter. A filter you asked for and did not get
+  would have you acting on the wrong set of agreements. The authoritative
+  list of what exists is `GET /api/v1/openapi.json`.
+
+```sh
+# Everyone who has not signed, superseded sends included.
+curl -s -H "$AUTH" "$BASE/sends?notSigned=true&limit=200"
+
+# Sent, and nobody has reached the agreement, on one document.
+curl -s -H "$AUTH" "$BASE/sends?sent=true&clicked=false&documentSlug=msa"
+```
 
 ## Authoring documents (SHA-3086)
 

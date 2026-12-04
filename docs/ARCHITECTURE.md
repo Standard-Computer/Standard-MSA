@@ -87,8 +87,11 @@ add-only). The shape, by area:
 - **Sends** — `Send`: one outbound document to one recipient; unguessable
   token, FK to the exact `LegalDocumentVersion`, merged variables frozen at
   send time, status (`created|sent|delivered|opened|accepted|declined|
-  bounced`). `SendEvent`: append-only lifecycle trail (sent, opened, clicked,
-  viewed, accepted…) with IP/UA/meta — this is the acceptance evidence.
+  bounced`), and `origin` (`operator|api`, NULL for rows that predate
+  SHA-5893 and never backfilled — a guessed provenance on an evidence row is
+  a fact nobody observed). `SendEvent`: append-only lifecycle trail (sent,
+  opened, clicked, viewed, accepted…) with IP/UA/meta — this is the
+  acceptance evidence.
   `AcceptanceRecord`: 1:1 with an accepted send — timestamp, name, IP, UA,
   signature payload, frozen evidence snapshot.
 - **Visit log** — `LegalVisit`: every public `/legal` page and embed-frame
