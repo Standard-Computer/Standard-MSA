@@ -227,7 +227,7 @@ function ids(...values: number[]): [string, string][] {
 }
 
 /** Is this send's reminder switch on? The only state these actions may move. */
-async function on(sendId: number): Promise<boolean> {
+async function isOn(sendId: number): Promise<boolean> {
   const row = await prisma.send.findUniqueOrThrow({
     where: { id: sendId },
     select: { reminderEnabledAt: true },
@@ -361,17 +361,17 @@ test("the selected rows: eligible ones are enabled, the rest are reported", asyn
   assert.match(screen.text, /unsent@example.test/);
   assert.match(screen.text, /declined@example.test/);
   assert.ok(screen.buttonTypes.includes("submit"), "there is something to confirm");
-  assert.equal(await on(eligible), false, "rendering the confirm screen writes nothing");
+  assert.equal(await isOn(eligible), false, "rendering the confirm screen writes nothing");
 
   const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 2 sends/);
   assert.match(message, /skipped 4/);
-  assert.equal(await on(eligible), true);
-  assert.equal(await on(second), true);
+  assert.equal(await isOn(eligible), true);
+  assert.equal(await isOn(second), true);
   // The four skipped rows are UNCHANGED — the positive controls above make
   // these four meaningful rather than "the action did nothing at all".
   for (const id of [unsent, signed, declined, superseded]) {
-    assert.equal(await on(id), false, `send ${id} must not have been enabled`);
+    assert.equal(await isOn(id), false, `send ${id} must not have been enabled`);
   }
   assert.equal(await ledgerRows(), 0, "the UI must never write a SendReminder row");
 });
@@ -401,7 +401,7 @@ test("disabling skips nothing, and leaves every unsent step unspent", async () =
   const message = await success([mode("disable"), ...selection]);
   assert.match(message, /Reminders off for 3 sends/);
   for (const id of [signed, superseded, plain]) {
-    assert.equal(await on(id), false);
+    assert.equal(await isOn(id), false);
   }
   // THE claim that makes it undoable: no step was spent, so re-enabling
   // resumes the schedule rather than finding every rung already resolved.
@@ -424,7 +424,7 @@ test("a row already in the requested state is “already”, not “skipped”",
 
   const message = await success([mode("enable"), ...ids(already, fresh)]);
   assert.match(message, /Reminders on for 1 send · 1 already on/);
-  assert.equal(await on(fresh), true);
+  assert.equal(await isOn(fresh), true);
   // And the already-on row's TIMESTAMP did not move. The sweep orders its
   // per-tick cap by `reminderEnabledAt` ascending so the longest-waiting sends
   // cannot be starved; re-stamping would push this one to the back of that
@@ -436,6 +436,66 @@ test("a row already in the requested state is “already”, not “skipped”",
   assert.equal(row.reminderEnabledAt?.toISOString(), stamped.toISOString());
 });
 
+test("an already-on row reads “already on”, not “skipped”, whatever its state", async () => {
+  // A correction measured in the running app. A send created while
+  // `autoEnableNewSends` was on already has reminders on AND has no `sent`
+  // event, so the eligibility rules answer `notSent` — and the confirm screen
+  // used to tell the operator it was "skipped: not sent yet" about a row whose
+  // reminders were on. Both halves were true; together they read as the
+  // opposite of the truth.
+  const unsentButOn = await unsentSend("auto-enabled@example.test");
+  const signedButOn = await signedSend("signed-but-on@example.test");
+  await prisma.send.updateMany({
+    where: { id: { in: [unsentButOn, signedButOn] } },
+    data: { reminderEnabledAt: new Date("2026-12-01T00:00:00Z") },
+  });
+
+  const screen = await confirm([mode("enable"), ...ids(unsentButOn, signedButOn)]);
+  assert.match(screen.text, /2 sends selected: 0 will have reminders turned on, 2 already on/);
+  assert.ok(!/\d+ skipped \(/.test(screen.text), screen.text.slice(0, 400));
+  assert.ok(!screen.text.includes("not sent yet"));
+  assert.ok(!screen.text.includes("already signed"));
+
+  // The positive control: the SAME two rows, with reminders off, really are
+  // skipped for those two reasons — so the arm above is about the ordering
+  // and not about the rules having been deleted.
+  await prisma.send.updateMany({
+    where: { id: { in: [unsentButOn, signedButOn] } },
+    data: { reminderEnabledAt: null },
+  });
+  const off = await confirm([mode("enable"), ...ids(unsentButOn, signedButOn)]);
+  assert.match(off.text, /2 skipped \(/);
+  assert.match(off.text, /not sent yet: 1/);
+  assert.match(off.text, /already signed: 1/);
+});
+
+test("“already” is read in the direction being asked for, not just “is it on”", async () => {
+  // The two directions mean opposite things by "already", and a row that is
+  // OFF is already-off for a disable and a candidate for an enable. Driving
+  // one mixed selection both ways is what makes that a tested fact rather
+  // than a sign nobody checked.
+  const on = await sentSend("on@example.test");
+  const off = await sentSend("off@example.test");
+  await prisma.send.update({
+    where: { id: on },
+    data: { reminderEnabledAt: new Date("2026-12-01T00:00:00Z") },
+  });
+  const selection = ids(on, off);
+
+  const disabling = await confirm([mode("disable"), ...selection]);
+  assert.match(disabling.text, /2 sends selected: 1 will have reminders turned off, 1 already off/);
+
+  const enabling = await confirm([mode("enable"), ...selection]);
+  assert.match(enabling.text, /2 sends selected: 1 will have reminders turned on, 1 already on/);
+
+  // And the write agrees with the screen in each direction.
+  assert.match(await success([mode("disable"), ...selection]), /off for 1 send · 1 already off/);
+  assert.equal(await isOn(on), false);
+  assert.match(await success([mode("enable"), ...selection]), /on for 2 sends/);
+  assert.equal(await isOn(on), true);
+  assert.equal(await isOn(off), true);
+});
+
 test("a selection of nothing but ineligible rows offers no button at all", async () => {
   const signed = await signedSend("signed@example.test");
   const screen = await confirm([mode("enable"), ...ids(signed)]);
@@ -444,7 +504,7 @@ test("a selection of nothing but ineligible rows offers no button at all", async
   // A missing button is not a gate, so the action is driven anyway and has to
   // refuse by itself — it is a POST endpoint on its page's path.
   await success([mode("enable"), ...ids(signed)]);
-  assert.equal(await on(signed), false);
+  assert.equal(await isOn(signed), false);
 });
 
 // ── Scope 2: everything matching the current filter ────────────────────────
@@ -475,8 +535,8 @@ test("the filter scope enables every matching send across every page", async () 
 
   const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 3 sends/);
-  for (const id of sent) assert.equal(await on(id), true);
-  assert.equal(await on(unsent), false, "the filter did not match it");
+  for (const id of sent) assert.equal(await isOn(id), true);
+  assert.equal(await isOn(unsent), false, "the filter did not match it");
 });
 
 test("the count-moved refusal: in both directions, with nothing written", async () => {
@@ -497,7 +557,7 @@ test("the count-moved refusal: in both directions, with nothing written", async 
   assert.match(up, /The list changed while this was open/);
   assert.match(up, /you selected all 2 sends matching this filter, and 3 match now/i);
   assert.match(up, /Nothing has been done/);
-  for (const id of [first, second, third]) assert.equal(await on(id), false);
+  for (const id of [first, second, third]) assert.equal(await isOn(id), false);
 
   // DOWN: now claim four. Same refusal, naming the real number — and the
   // screen refuses too, so an operator never reaches a button.
@@ -510,7 +570,7 @@ test("the count-moved refusal: in both directions, with nothing written", async 
   assert.ok(!screen.buttonTypes.includes("submit"));
   const down = await refusal([mode("enable"), ...four]);
   assert.match(down, /and 3 match now/);
-  for (const id of [first, second, third]) assert.equal(await on(id), false);
+  for (const id of [first, second, third]) assert.equal(await isOn(id), false);
   assert.equal(await ledgerRows(), 0);
 });
 
@@ -536,9 +596,9 @@ test("all eligible reaches rows the operator's own filter excluded", async () =>
   ];
   const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 2 sends/);
-  assert.equal(await on(dental), true);
-  assert.equal(await on(other), true, "a send outside any filter the operator typed");
-  assert.equal(await on(signed), false);
+  assert.equal(await isOn(dental), true);
+  assert.equal(await isOn(other), true, "a send outside any filter the operator typed");
+  assert.equal(await isOn(signed), false);
 });
 
 test("all eligible still SHOWS the declined and superseded rows it skips", async () => {
@@ -564,9 +624,9 @@ test("all eligible still SHOWS the declined and superseded rows it skips", async
   assert.match(screen.text, /superseded: 1/);
 
   await success([mode("enable"), ...selection]);
-  assert.equal(await on(plain), true);
-  assert.equal(await on(declined), false);
-  assert.equal(await on(superseded), false);
+  assert.equal(await isOn(plain), true);
+  assert.equal(await isOn(declined), false);
+  assert.equal(await isOn(superseded), false);
 });
 
 // ── The re-read at apply time ──────────────────────────────────────────────
@@ -586,8 +646,8 @@ test("a send signed between the confirm screen and the button is skipped", async
 
   const message = await success([mode("enable"), ...selection]);
   assert.match(message, /Reminders on for 1 send · skipped 1/);
-  assert.equal(await on(first), true);
-  assert.equal(await on(later), false, "re-read at apply time, not trusted from the screen");
+  assert.equal(await isOn(first), true);
+  assert.equal(await isOn(later), false, "re-read at apply time, not trusted from the screen");
 });
 
 test("a document retired between the screen and the button is skipped", async () => {
@@ -617,13 +677,13 @@ test("a document retired between the screen and the button is skipped", async ()
   });
   const message = await success([mode("enable"), ...ids(send)]);
   assert.match(message, /skipped 1/);
-  assert.equal(await on(send), false);
+  assert.equal(await isOn(send), false);
 
   // ...and back. Re-publishing clears `retiredAt`, and the same selection now
   // goes through — the structural proof that nothing cached the verdict.
   await prisma.legalDocument.update({ where: { id: live.id }, data: { retiredAt: null } });
   assert.match(await success([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
-  assert.equal(await on(send), true);
+  assert.equal(await isOn(send), true);
 });
 
 // ── Refusals that are about the request itself ─────────────────────────────
@@ -636,13 +696,13 @@ test("a link that does not say which direction is refused, not defaulted", async
   // Neither does the action default it. "Enable" would be the obvious guess
   // and it is the one that mails people.
   assert.match(await refusal(ids(send)), /does not say whether to turn reminders on or off/);
-  assert.equal(await on(send), false);
+  assert.equal(await isOn(send), false);
   // An unrecognised direction is refused too, rather than falling through.
   assert.match(
     await refusal([[selectionForm.REMINDER_MODE_PARAM, "ENABLE"], ...ids(send)]),
     /does not say whether/,
   );
-  assert.equal(await on(send), false);
+  assert.equal(await isOn(send), false);
 });
 
 test("an empty selection is refused by the shared gate", async () => {
@@ -678,7 +738,7 @@ test("without an operator session the action writes nothing", async () => {
   } finally {
     sessionCookie = held;
   }
-  assert.equal(await on(send), false);
+  assert.equal(await isOn(send), false);
 });
 
 // ── The master switch is shown, not required ───────────────────────────────
@@ -702,7 +762,7 @@ test("the confirm screen says whether the master switch will actually send", asy
   // surprise email.
   await policyMod.updateReminderPolicy({ enabled: false });
   assert.match(await success([mode("enable"), ...ids(send)]), /Reminders on for 1 send/);
-  assert.equal(await on(send), true);
+  assert.equal(await isOn(send), true);
 });
 
 // ── The plan function's own shape ──────────────────────────────────────────
@@ -761,5 +821,5 @@ test("a bounced send is still eligible — that is a fire-time fact, and fixable
   await sends.appendSendEvent(id, { type: "bounced" });
   const message = await success([mode("enable"), ...ids(id)]);
   assert.match(message, /Reminders on for 1 send/);
-  assert.equal(await on(id), true);
+  assert.equal(await isOn(id), true);
 });

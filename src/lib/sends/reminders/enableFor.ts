@@ -190,16 +190,30 @@ export async function planReminderToggle(
 
   return sends.map((send) => {
     const on = onById.get(send.id) ?? false;
+    const already = mode === "enable" ? on : !on;
     return {
       send,
+      // ALREADY WINS over the eligibility rules, and that ordering is a
+      // correction measured in the running app (SHA-5999): a send created
+      // while `autoEnableNewSends` was on already has reminders on AND has
+      // not been mailed yet, so the rules below answer `notSent` — and the
+      // confirm screen then told the operator a row whose reminders are ON
+      // was "skipped: not sent yet". Both halves of that sentence were true
+      // and together they read as the opposite of the truth.
+      //
+      // An eligibility rule answers "should this be turned on", which is a
+      // question about a row that is OFF. For a row that is already on there
+      // is nothing to decide and nothing to refuse: the action leaves it
+      // alone either way, and "already on" is what the operator needs to
+      // read.
       skip:
-        mode === "disable"
+        already || mode === "disable"
           ? null
           : reminderEnableSkipReason({
               skip: send.skip,
               events: eventsById.get(send.id) ?? [],
             }),
-      already: mode === "enable" ? on : !on,
+      already,
     };
   });
 }
