@@ -13,16 +13,32 @@
 // SMTP_USERNAME is deliberately absent: it is not a secret, and common
 // values ("apikey" for SendGrid, "postmaster") would shred the very
 // diagnostics the delivery log exists to keep.
+//
+// STANNP_API_KEY (SHA-5896, GH #53) is an integration secret rather than an
+// email one, and this list is still where it belongs: redactSecrets() is the
+// app's ONE redactor, and the alternative — a second redactor on a neutral
+// path — would mean every error string in the app has to pick the right one.
+// The file stays here for the same reason: moving it would touch every email
+// call site for no behavioural gain.
 const SECRET_ENV_VARS = [
   "SMTP2GO_API_KEY",
   "SENDGRID_API_KEY",
   "SMTP_PASSWORD",
   "EMAIL_WEBHOOK_SECRET",
   "CRON_SECRET",
+  "STANNP_API_KEY",
 ] as const;
 
 // Provider key shapes, caught even if the value reached us some way other
 // than our own env (e.g. echoed back inside a provider error payload).
+//
+// There is deliberately NO Stannp pattern here. Stannp documents no key
+// shape, and a guessed pattern is strictly worse than none: it shreds the
+// diagnostics these strings exist for while giving no guarantee about the key
+// it was guessed for — the same call the SMTP_USERNAME note above makes. A
+// Stannp key is redacted by VALUE instead, from the env var above and from
+// `extraSecrets` when it is stored (src/lib/snailmail/stannp.ts passes the
+// resolved key on every error and log path).
 const SECRET_PATTERNS: RegExp[] = [
   /SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, // SendGrid API key
   /api-[A-Za-z0-9]{24,}/g, // SMTP2GO API key

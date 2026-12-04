@@ -34,6 +34,7 @@ export type NavIcon =
   | "visits"
   | "publicSite"
   | "email"
+  | "snailMail"
   | "documents"
   | "sends"
   | "api"
@@ -106,6 +107,12 @@ export const NAV_LINKS: readonly NavLink[] = [
     href: "/settings/email",
     icon: "email",
     hint: "SMTP2GO / SendGrid / SMTP. Provider keys stay in environment variables.",
+  },
+  {
+    label: "Snail mail",
+    href: "/settings/snail-mail",
+    icon: "snailMail",
+    hint: "Stannp API key, letter templates per agreement, and test mode.",
   },
   {
     label: "Documents",
@@ -183,6 +190,12 @@ export const MODULE_CARDS: readonly ModuleCard[] = [
     body: "API keys, OpenAPI spec and webhooks for PSA/AI tools to create MSA sends.",
     lane: "SHA-2960",
     href: "/settings/api",
+  },
+  {
+    title: "Snail mail",
+    body: "Stannp API key, a letter template per agreement, and test mode. Test mode is on until you turn it off.",
+    lane: "SHA-5896",
+    href: "/settings/snail-mail",
   },
 ];
 
