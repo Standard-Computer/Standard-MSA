@@ -116,8 +116,17 @@ export const SEND_FILTERS: readonly SendFilter[] = [
   {
     key: "notSent",
     label: "Not sent",
+    // This string is PUBLISHED: SEND_FILTER_PARAM_SPECS renders it into the
+    // `notSent` / `sent` parameter descriptions in GET /api/v1/openapi.json,
+    // so it is read by integrators as well as hovered by operators. It
+    // therefore has to describe the predicate — "no `sent` event" — and not
+    // the narrower thing the words naturally suggest, because the predicate
+    // deliberately also collects mail that is still queued and mail whose
+    // only attempt was rejected. #51's bulk "Send Now" is built on this
+    // chip, and a description that implied "nothing has been tried" would
+    // invite it to re-send a row with an attempt pending.
     tooltip:
-      "No email has gone out for this send — it exists with its unique link, and nobody has been told about it. This is where a send created over the API with \"deliver\": false lands.",
+      "No \"sent\" event has ever been recorded for this send: it exists with its unique link, and nobody has been told about it. This is where a send created over the API with \"deliver\": false lands — and, deliberately, also where mail still QUEUED for its first attempt and mail whose delivery FAILED before any attempt succeeded land, because neither of those reached the recipient either. The Delivery column is what tells the three apart (\"Not sent\", \"Queued\", \"Delivery failed\"), so a row here may have an attempt already in flight: anything acting over this set must re-check that before sending.",
     predicate: (send) => !hasEvent(send, "sent"),
     where: () => ({ events: { none: { type: "sent" } } }),
   },

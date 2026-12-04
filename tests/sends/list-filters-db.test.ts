@@ -289,6 +289,18 @@ async function seedEveryState(): Promise<Record<string, number>> {
       events: ["sent"],
       outbound: { status: "failed", lastError: "550 mailbox unavailable" },
     }),
+    // Rejected on its FIRST attempt, so there is no `sent` event at all —
+    // `recordFailure` sets `status: "failed"` on a permanent rejection, and
+    // `attemptDelivery` projects `sent` only on its success branch. This is
+    // the one row that is in BOTH "Not sent" and "Delivery failed", which is
+    // the overlap the chip's published description now names. Without it the
+    // fixture's "every state the filters distinguish" claim was false and no
+    // filter was ever cross-checked against the plain 550-on-first-attempt
+    // case.
+    failedNeverSent: await seed({
+      email: "rejected-outright@example.test",
+      outbound: { status: "failed", lastError: "550 no such user here" },
+    }),
     bounced: await seed({
       email: "bounced@example.test",
       events: ["sent", "bounced"],
@@ -380,8 +392,15 @@ test("the fixture really is in the states the cross-check depends on", async () 
   const has = async (key: Parameters<typeof sqlIds>[0][number], id: number) =>
     (await sqlIds([key], ctx)).has(id);
 
+  // "Not sent" is "no `sent` event", which is WIDER than "nothing has been
+  // tried": mail queued for its first attempt is in it, and so is mail
+  // rejected outright on that attempt. The chip's published description says
+  // so, and the Delivery column is what tells the three apart — which is why
+  // `tests/sends/filters.test.ts` asserting "queued mail is Queued, which is
+  // not Not sent" is not a contradiction of the line below. That test is
+  // about the COLUMN's state; this one is about the CHIP's set.
   assert.ok(await has("notSent", ids.untouched), "a send with no sent event is Not sent");
-  assert.ok(await has("notSent", ids.queued), "queued mail has not been sent yet");
+  assert.ok(await has("notSent", ids.queued), "queued mail has no sent event yet");
   assert.ok(!(await has("notSent", ids.sentOnly)));
   assert.ok(await has("sent", ids.sentOnly));
 
@@ -390,6 +409,20 @@ test("the fixture really is in the states the cross-check depends on", async () 
   assert.ok(await has("deliveryFailed", ids.bounced));
   assert.ok(!(await has("deliveryFailed", ids.queued)), "queued is not failed");
   assert.ok(!(await has("deliveryFailed", ids.sentOnly)));
+
+  // The overlap, in both directions: a send whose only attempt was rejected
+  // has no `sent` event, so it is in "Not sent" AND in "Delivery failed".
+  // Both halves of the cross-check above now evaluate against this state;
+  // before it existed, every `failed`/`bounced` row in the fixture also
+  // carried a `sent` event and the pair was never exercised.
+  assert.ok(
+    await has("notSent", ids.failedNeverSent),
+    "a send rejected on its first attempt has no sent event, so it is Not sent",
+  );
+  assert.ok(
+    await has("deliveryFailed", ids.failedNeverSent),
+    "...and the same send is Delivery failed — the one row in both chips",
+  );
 
   // Not opened / not clicked are derived from the trail, never from
   // Send.status — which folds clicked and viewed onto `opened` and so cannot

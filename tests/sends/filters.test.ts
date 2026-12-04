@@ -68,6 +68,28 @@ test("the Not clicked tooltip says a page load counts, in plain words", () => {
   assert.match(tooltip, /page/i);
 });
 
+test("the Not sent tooltip says queued and failed mail are INCLUDED in it", () => {
+  // The chip is "no `sent` event", so it also collects mail still queued and
+  // mail rejected on its only attempt. This string is PUBLISHED — it is the
+  // `notSent` parameter description in GET /api/v1/openapi.json — and #51
+  // builds bulk "Send Now" on this chip, so a description that implied
+  // "nothing has been tried" would invite a second copy of an agreement to a
+  // recipient whose first attempt is minutes away. The test is on the words
+  // because the words are the contract; the SET is cross-checked in
+  // tests/sends/list-filters-db.test.ts against a fixture that now holds the
+  // failed-with-no-sent-event row.
+  const tooltip = SEND_FILTERS.find((f) => f.key === "notSent")!.tooltip;
+  assert.match(tooltip, /[Qq]ueued/, "the tooltip does not say queued mail is in this set");
+  assert.match(tooltip, /[Ff]ail/, "the tooltip does not say failed mail is in this set");
+  assert.match(tooltip, /Delivery/, "the tooltip does not point at the column that disambiguates");
+  // And it does not promise the thing that is false: that no attempt exists.
+  assert.doesNotMatch(
+    tooltip,
+    /no email has gone out/i,
+    "the tooltip claims no email was attempted, which the predicate does not guarantee",
+  );
+});
+
 test("the Not signed tooltip says superseded sends are kept", () => {
   // #45's ruling, surfaced where an operator can read it: hiding voided sends
   // would make the outstanding-signature list silently wrong.

@@ -717,9 +717,22 @@ test("the /sends report keeps a voided send visible with a Superseded marker", a
     "the marker is painted unconditionally, not derived",
   );
   // The chip stays — it is a filter, not a claim about a row — and the count
-  // beside it is now zero, which is the derived half said in numbers.
+  // beside it is now zero, which is the derived half said in numbers. The
+  // count is asserted rather than described: the chip renders its label and
+  // then its count, so "Superseded 1" before and "Superseded 0" after is the
+  // same derivation the marker's appearance shows, read off the number.
   assert.ok(
     restored.hrefs.includes("/sends?superseded=true"),
     "the Superseded filter chip is not a per-row marker and must not disappear",
+  );
+  assert.match(
+    page.text,
+    /Superseded 1(?!\d)/,
+    `the Superseded chip did not count the one voided send: ${page.text}`,
+  );
+  assert.match(
+    restored.text,
+    /Superseded 0(?!\d)/,
+    `the Superseded chip's count did not fall to zero: ${restored.text}`,
   );
 });
