@@ -34,6 +34,19 @@ export const BULK_SKIP_CODES = [
   "alreadySent",
   "inFlight",
   "noAddress",
+  // "Enable reminders"' own two (SHA-5999 / GH #52 §4). Sean's eligibility is
+  // "sent, not signed, not declined, not superseded": `signed` and
+  // `superseded` are already above, and these are the other two.
+  //
+  // Added to THIS list, which `SendSkipSchema` publishes as the enum for
+  // `POST /sends/{id}/deliver`, even though that endpoint cannot answer with
+  // them — exactly as `hasSend` (the "No send yet" list's reason) has never
+  // been answerable there either. The list is "every reason a bulk action
+  // skips a selected row", one vocabulary across the actions, and the
+  // alternative is a second skip type per action, which is a second chip for
+  // the screens to keep in step with this one.
+  "notSent",
+  "declined",
 ] as const;
 
 /**
@@ -123,6 +136,63 @@ export const PREVIEW_ONE_LIMIT = 1;
  * yet.
  */
 export const SEND_NOW_LIMIT = 200;
+
+/**
+ * Where "Enable reminders" / "Disable reminders" confirm before writing
+ * (SHA-5999 / GH #52 §4).
+ *
+ * A FOURTH destination for the same form, by the same `formAction` trick as
+ * `SEND_NOW_PATH`, and for the same reason: one form means one selection, so
+ * every action in the Actions menu reads the same checkboxes through the same
+ * parser. Which direction is asked for travels as `REMINDER_MODE_PARAM`,
+ * carried by the submit button's own `name`/`value` — one path, because both
+ * directions resolve the same selection, show the same counts and differ only
+ * in what the confirmed write puts in `Send.reminderEnabledAt`.
+ *
+ * A PAGE, not a server action, for the three reasons at the top of
+ * src/app/sends/send-now/page.tsx, and here #52 asks for it by name: "Show
+ * the count and the skipped reasons in a confirm step before applying."
+ */
+export const REMINDERS_ENABLE_PATH = "/sends/reminders/enable";
+
+/**
+ * The Reminder schedule panel (SHA-5999 / GH #52 §4).
+ *
+ * #52 asks for a panel reached from `/sends`, and it is its OWN SCREEN rather
+ * than a section of that page for the reason the card gives: /sends/page.tsx
+ * is 1174 lines carrying two list subjects already, and a settings form is a
+ * third concern. `/sends/notices` is the precedent — a settings-ish screen
+ * reached from the list, server component plus server action, no client state.
+ */
+export const REMINDERS_PANEL_PATH = "/sends/reminders";
+
+/**
+ * Which screen the master switch returns to after it is flipped.
+ *
+ * The switch renders in two places — the panel and the `/sends` toolbar — and
+ * an operator who flipped it from the list wants to be back on the list. The
+ * action matches this field against a CLOSED list of two literals, because a
+ * path taken out of a form field and redirected to is an open redirect
+ * otherwise.
+ */
+export const REMINDER_RETURN_PARAM = "from";
+
+/** `enable` / `disable` — see `REMINDERS_ENABLE_PATH`. */
+export const REMINDER_MODE_PARAM = "mode";
+
+/**
+ * How many sends one "Enable reminders" will write.
+ *
+ * Higher than `SEND_NOW_LIMIT` (200) on purpose, and the difference is the
+ * cost of the action: bulk Send now is 200 sequential provider round-trips,
+ * while this is one `UPDATE … WHERE id IN (…)` over a column. The cap is
+ * still a REFUSAL above the limit rather than a chunk — `resolveSendSelection`
+ * names both numbers and tells the operator to narrow the filter — because a
+ * set this size is a filter that has not been narrowed, and because enabling
+ * reminders across a back catalogue is how an install mails a thousand people
+ * on the next tick.
+ */
+export const REMINDER_ENABLE_LIMIT = 2000;
 
 /**
  * How many addresses "Copy emails" will resolve in one go.

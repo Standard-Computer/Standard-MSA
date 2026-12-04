@@ -142,6 +142,30 @@ export async function upsertRecipient(input: RecipientInput, db: Db = prisma) {
     : db.recipient.create({ data: toRecipientRow(merged) });
 }
 
+/**
+ * Does the reminder policy say to turn reminders on for a new send?
+ * (SHA-5999 / GH #52 §4.)
+ *
+ * READ HERE, with a narrow select, rather than through `reminderPolicy()` —
+ * and that is the one deliberate duplication in this module. `policy.ts`
+ * carries `import "server-only"`, and this file does not (see the header): it
+ * is acceptance evidence, every DB-backed test imports it, and taking a
+ * `server-only` dependency would put that marker on the module the whole send
+ * lane is built from. The default is the same one `REMINDER_POLICY_DEFAULTS`
+ * carries — a missing row is `false`, the only safe answer for a setting whose
+ * yes means "start emailing people" — and
+ * tests/sends/reminders-autoenable-db.test.ts asserts this function and
+ * `reminderPolicy().autoEnableNewSends` agree in all three states, so the two
+ * cannot drift.
+ */
+export async function autoEnableNewSends(): Promise<boolean> {
+  const row = await prisma.reminderPolicy.findFirst({
+    orderBy: { id: "asc" },
+    select: { autoEnableNewSends: true },
+  });
+  return row?.autoEnableNewSends ?? false;
+}
+
 export type CreatedSend = {
   send: SendWithTrail;
   /** The recipient values as merged into this send. */
@@ -170,6 +194,12 @@ export async function createSend(
   origin: SendOrigin,
 ): Promise<CreatedSend> {
   const input = normalizeRecipientInput(raw);
+  // #52 §4's "Also turn reminders on for sends created from now on", honoured
+  // HERE and not in the two callers (SHA-5999). A checkbox that stores a value
+  // nothing reads is the failure mode this setting invites, and both creation
+  // doors — the /sends/new action and `POST /api/v1/sends` — come through this
+  // function, so reading it once here is the only place it cannot be forgotten.
+  const autoEnable = await autoEnableNewSends();
   const sendId = await prisma.$transaction(async (tx) => {
     const recipient = await upsertRecipient(input, tx);
     const merged = normalizeRecipientInput(recipient);
@@ -181,6 +211,12 @@ export async function createSend(
         recipientId: recipient.id,
         origin,
         mergedVarsJson: JSON.stringify(recipientMergeVars(merged)),
+        // Stamped at creation, not at the first `sent` event: the sweep orders
+        // its per-tick cap by `reminderEnabledAt` ascending so the
+        // longest-waiting sends cannot be starved, and the day offsets are
+        // measured from the `sent` event regardless — so a send enabled here
+        // and mailed a week later still gets day 3 three days after the EMAIL.
+        ...(autoEnable ? { reminderEnabledAt: new Date() } : {}),
       },
     });
     await appendSendEvent(send.id, { type: "created" }, tx);

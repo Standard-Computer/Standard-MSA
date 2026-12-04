@@ -221,6 +221,16 @@ type Fixture = {
   accepted?: boolean;
   /** An EmailOutbound for this send, with the channel state it ended in. */
   outbound?: { status: string; lastError?: string | null };
+  /**
+   * Turn reminders on for this send — the `remindersOn` chip's one fact
+   * (SHA-5999 / GH #52 §4).
+   *
+   * Written as the COLUMN rather than through `applyReminderToggle`, like
+   * `accepted` above writes the acceptance row directly: this fixture is about
+   * what the filters select, and routing it through the bulk action would make
+   * the cross-check depend on that action's eligibility rules as well.
+   */
+  remindersOn?: boolean;
 };
 
 async function seed(fixture: Fixture): Promise<number> {
@@ -239,6 +249,12 @@ async function seed(fixture: Fixture): Promise<number> {
         acceptedAt: new Date("2026-11-20T12:00:00Z"),
         acceptorName: "Dana Reyes",
       },
+    });
+  }
+  if (fixture.remindersOn) {
+    await prisma.send.update({
+      where: { id: send.id },
+      data: { reminderEnabledAt: new Date("2026-11-21T09:00:00Z") },
     });
   }
   if (fixture.outbound) {
@@ -307,6 +323,17 @@ async function seedEveryState(): Promise<Record<string, number>> {
       outbound: { status: "bounced" },
     }),
     queued: await seed({ email: "queued@example.test", outbound: { status: "queued" } }),
+    // Reminders ON, and otherwise an ordinary sent-and-unsigned row — which
+    // is the state the whole reminder feature is about. It is the only send
+    // in the fixture with the column set, so `remindersOn` selects exactly
+    // one and `remindersOff` selects everything else: both chips are
+    // non-vacuous and neither matches the whole table, which is what the
+    // cross-check below requires of every filter.
+    remindersOn: await seed({
+      email: "being-nagged@example.test",
+      events: ["sent"],
+      remindersOn: true,
+    }),
     onAddendum: await seed({
       email: "addendum@example.test",
       versionId: addendumVersionId,
@@ -456,6 +483,23 @@ test("the fixture really is in the states the cross-check depends on", async () 
   assert.ok(await has("superseded", ids.voided));
   assert.ok(!(await has("superseded", ids.signedThenSuperseded)));
   assert.ok(!(await has("superseded", ids.sentOnly)), "the MSA is not retired");
+
+  // The reminder chips (SHA-5999 / GH #52 §4) are the only two in this table
+  // read off a COLUMN rather than the trail, so the fact worth pinning is
+  // which column: a send that has been SENT is not thereby being reminded
+  // about, and a send with reminders on is in exactly one of the two chips.
+  assert.ok(await has("remindersOn", ids.remindersOn));
+  assert.ok(!(await has("remindersOff", ids.remindersOn)), "the two chips are exclusive");
+  assert.ok(
+    await has("remindersOff", ids.sentOnly),
+    "a sent send is not being reminded about unless somebody turned reminders on",
+  );
+  assert.ok(!(await has("remindersOn", ids.sentOnly)));
+  // And no reminder chip is a question about the trail at all: the row with
+  // reminders on has exactly one `sent` event and nothing else, so neither
+  // chip can be an alias for a lifecycle state.
+  assert.ok(await has("sent", ids.remindersOn));
+  assert.ok(await has("notClicked", ids.remindersOn));
 });
 
 test("chips combine with AND, and both halves still agree on every pair", async () => {

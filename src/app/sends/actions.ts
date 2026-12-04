@@ -10,9 +10,23 @@ import { getEmailConfig } from "@/lib/email/config";
 import { supersededLinkRefusal } from "@/lib/sends/evidence";
 import { validateRecipientInput, type RecipientInput } from "@/lib/sends/fields";
 import { dispatchSend } from "@/lib/sends/msaEmail";
+import {
+  applyReminderToggle,
+  isReminderToggleMode,
+  planReminderToggle,
+  reminderToggleSummary,
+} from "@/lib/sends/reminders/enableFor";
+import {
+  reminderMspName,
+  sendReminderTestEmail,
+} from "@/lib/sends/reminders/testReminder";
 import { planSendNow, runSendNow, sendNowSummary } from "@/lib/sends/sendNow";
 import { parseSendSelection, resolveSendSelection } from "@/lib/sends/selection";
-import { SEND_NOW_LIMIT } from "@/lib/sends/selectionForm";
+import {
+  REMINDER_ENABLE_LIMIT,
+  REMINDER_MODE_PARAM,
+  SEND_NOW_LIMIT,
+} from "@/lib/sends/selectionForm";
 import { createSend, sendById } from "@/lib/sends/sends";
 import { isSupersededSend } from "@/lib/sends/superseded";
 import { sendMsaTestEmail } from "@/lib/sends/testSend";
@@ -206,6 +220,67 @@ export async function sendNowAction(formData: FormData): Promise<void> {
 }
 
 /**
+ * Turn reminders on or off for a selection of sends (SHA-5999 / GH #52 §4).
+ *
+ * Submitted by the form on `/sends/reminders/enable`, which is the confirm
+ * screen the operator has just read: the counts and the skipped rows it showed
+ * are a PREVIEW, and every gate is re-asked here. A server action is a POST
+ * endpoint on its page's path (see the AUTH note above), so this has to stand
+ * on its own against a hand-made post that never saw the screen.
+ *
+ * Four gates, in order, each of which leaves the batch entirely undone:
+ *   - `requireOperator()`.
+ *   - the mode being one of the two. Neither direction is a default: a post
+ *     that does not say which way it means is a post nobody made.
+ *   - `parseSendSelection` — the selection travels in the form fields under
+ *     the same two names the list's checkboxes use, so there is one wire
+ *     contract and one parser for this, "Copy emails" and "Send now".
+ *   - `resolveSendSelection(…, REMINDER_ENABLE_LIMIT)` — the shared gate: it
+ *     refuses an empty selection, more ids than a page can hold, a count that
+ *     has moved since the operator confirmed it, and a set over the cap,
+ *     naming both numbers. That last refusal is #52's own requirement and is
+ *     kept rather than worked around.
+ *
+ * Then `planReminderToggle` AGAIN — not the screen's rows — so the per-send
+ * rules are read off the trail as it stands now, and `applyReminderToggle`,
+ * which writes `Send.reminderEnabledAt` and nothing else. No email is sent and
+ * NO `SendReminder` ledger row is written: turning reminders off leaves every
+ * unsent step unspent, which is what makes it undoable.
+ */
+export async function toggleRemindersAction(formData: FormData): Promise<void> {
+  await requireOperator("/sends");
+
+  const mode = String(formData.get(REMINDER_MODE_PARAM) ?? "");
+  if (!isReminderToggleMode(mode)) {
+    finish("/sends", false, "That link does not say whether to turn reminders on or off.");
+  }
+
+  // The form's fields, read as the query parameters they mirror — the same
+  // `?id=…&id=…` / `?all=214` the list form submitted, through the same
+  // parser the confirm screen resolved it with.
+  const params = new URLSearchParams();
+  for (const [name, value] of formData.entries()) {
+    if (typeof value === "string") params.append(name, value);
+  }
+
+  const parsed = parseSendSelection(params);
+  if (!parsed.ok) {
+    finish("/sends", false, parsed.error);
+  }
+  const resolved = await resolveSendSelection(parsed.selection, REMINDER_ENABLE_LIMIT);
+  if (!resolved.ok) {
+    finish("/sends", false, resolved.error);
+  }
+
+  const outcome = await applyReminderToggle(
+    await planReminderToggle(resolved.sends, mode),
+    mode,
+  );
+  const summary = reminderToggleSummary(mode, outcome);
+  finish("/sends", summary.ok, summary.message);
+}
+
+/**
  * Mail the operator a test copy of one send's email (SHA-5959 / GH #51 §2).
  *
  * Submitted by the form on `/sends/{id}/preview` — the screen that already
@@ -258,5 +333,54 @@ export async function testSendAction(formData: FormData): Promise<void> {
     true,
     `Test sent: “${result.message.subject}”. Nothing was recorded against this send, and ` +
       `nothing went to ${send.recipient.email}.`,
+  );
+}
+
+/**
+ * Mail the operator a test REMINDER for one send (SHA-5999 / GH #52 §4).
+ *
+ * `testSendAction`'s twin, on the same screen, and a thin wrapper for the same
+ * reason: every rule lives in `sendReminderTestEmail`
+ * (src/lib/sends/reminders/testReminder.ts) → `mailTestSend`, which is
+ * literally the same six gates #51's test send passes through — one hourly
+ * allowance across both, because the limit protects the outbound path and not
+ * a feature.
+ *
+ * NOT refused for a send with no reminders, no `sent` event, a superseded
+ * agreement or an acceptance. This is a PREVIEW of the wording, which is
+ * exactly the thing an operator wants to read before they turn the master
+ * switch on — refusing it until a reminder was already due would make it
+ * useless for the one decision it exists to inform. The notice the recipient
+ * would see is carried into the test email instead, in the shared wording,
+ * and nothing about this writes a ledger row or spends a step.
+ */
+export async function testReminderAction(formData: FormData): Promise<void> {
+  const sendId = Number(String(formData.get("sendId") ?? ""));
+  // Gated on the PREVIEW path, so an unauthenticated post is redirected to
+  // the login screen that returns there — the same `next` target the page
+  // itself uses.
+  await requireOperator(
+    Number.isInteger(sendId) && sendId > 0 ? `/sends/${sendId}/preview` : "/sends",
+  );
+  if (!Number.isInteger(sendId) || sendId <= 0) {
+    finish("/sends", false, "Unknown send.");
+  }
+  const send = await sendById(sendId);
+  if (!send) {
+    finish("/sends", false, "Unknown send.");
+  }
+  const result = await sendReminderTestEmail({
+    send,
+    to: String(formData.get("testTo") ?? ""),
+    mspName: await reminderMspName(),
+  });
+  if (!result.ok) {
+    finish(`/sends/${sendId}/preview`, false, result.error);
+  }
+  finish(
+    `/sends/${sendId}/preview`,
+    true,
+    `Test reminder sent: “${result.message.subject}”. Nothing was recorded against this ` +
+      `send, no reminder step was spent, and nothing went to ${send.recipient.email}.`,
   );
 }

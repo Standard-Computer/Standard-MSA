@@ -386,7 +386,43 @@ export async function draftMsaTestSend(input: {
 }
 
 /**
- * Mail one send's message to an address the operator typed. GH #51 §2.
+ * Mail one send's MSA email to an address the operator typed. GH #51 §2.
+ *
+ * The MSA-shaped half: it chooses the message, and `mailTestSend` below owns
+ * the six gates and the one `sendEmail`. That split arrived with #52, which
+ * needed the same gates around a reminder body — see `mailTestSend` for why
+ * sharing them is not optional.
+ */
+export async function sendMsaTestEmail(input: {
+  send: SendWithTrail;
+  to: string;
+  mspName: string | null;
+  now?: Date;
+}): Promise<TestSendResult> {
+  return mailTestSend({
+    to: input.to,
+    now: input.now,
+    compose: (baseUrl) =>
+      draftMsaTestSend({ send: input.send, mspName: input.mspName, baseUrl }),
+  });
+}
+
+/**
+ * The six gates and the one `sendEmail`, with the MESSAGE left to the caller
+ * (SHA-5999 / GH #52 §4).
+ *
+ * Extracted from `sendMsaTestEmail` when #52 arrived needing exactly this with
+ * a reminder body — which is what #51's header already promised ("reusable by
+ * the reminders issue … build it as a small shared piece"). `composeTestSend`
+ * was the pure half of that promise; this is the half that mails, and the
+ * reason it has to be shared is that the gates are the security story: the
+ * hourly limit and "only the address typed into this request" are what stop
+ * the form being an open relay, and a second copy of them in the reminders
+ * path would be a second chance to get one wrong.
+ *
+ * `compose` is handed the configured `baseUrl` rather than reading it itself,
+ * so every URL in a test message comes from the same base the live link does
+ * — the property `sendPreviewUrl` relies on for its rewrite to be complete.
  *
  * Six gates, in this order, each of which mails nothing:
  *   1. a non-empty address — EMPTY IS A REFUSAL, never a fallback to the MSP
@@ -400,19 +436,22 @@ export async function draftMsaTestSend(input: {
  *   3. email configured, RE-CHECKED here (the screen renders no button while
  *      it is not, and a missing button is not a gate — a server action is a
  *      POST endpoint on its page's path).
- *   4. the hourly limit, counted from EmailOutbound.
+ *   4. the hourly limit, counted from EmailOutbound. ONE allowance across
+ *      every kind of test send, which is the point: the limit protects the
+ *      outbound path, not a feature, so a reminder test spends the same
+ *      budget an MSA test does.
  *   5. the message composing without leaking the token.
  *   6. `sendEmail` itself, whose failure is data.
  *
  * Writes NOTHING to the send: no `SendEvent`, no status change, no
- * `AcceptanceRecord`. The only row this creates is the `EmailOutbound` for
- * the test itself, with no `ref` — so `projectDeliverySignals` has nothing to
- * join it onto and a test open can never land on a customer's trail.
+ * `AcceptanceRecord`, and no `SendReminder` ledger row. The only row this
+ * creates is the `EmailOutbound` for the test itself, with no `ref` — so
+ * `projectDeliverySignals` has nothing to join it onto and a test open can
+ * never land on a customer's trail.
  */
-export async function sendMsaTestEmail(input: {
-  send: SendWithTrail;
+export async function mailTestSend(input: {
   to: string;
-  mspName: string | null;
+  compose: (baseUrl: string) => Promise<ComposedTestSend>;
   now?: Date;
 }): Promise<TestSendResult> {
   const to = input.to.trim();
@@ -433,11 +472,7 @@ export async function sendMsaTestEmail(input: {
   const limited = testSendLimitRefusal(await countTestSendsInWindow(input.now));
   if (limited !== null) return { ok: false, error: limited };
 
-  const composed = await draftMsaTestSend({
-    send: input.send,
-    mspName: input.mspName,
-    baseUrl: state.config.baseUrl,
-  });
+  const composed = await input.compose(state.config.baseUrl);
   if (!composed.ok) return composed;
 
   const result = await sendEmail({
