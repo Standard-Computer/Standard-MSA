@@ -15,15 +15,21 @@
 // TWO GUARDS, both load-bearing:
 //
 //   1. **`NEXT_RUNTIME === "nodejs"` only.** `register()` also runs in the
-//      edge runtime, where `setInterval`-driven Prisma work has no business
-//      existing, and during the build. A timer started at build time would
-//      run sweeps against whatever DATABASE_URL the builder happened to
-//      have.
+//      EDGE runtime, where `setInterval`-driven Prisma work has no business
+//      existing at all.
 //   2. **The import is DYNAMIC and inside the guard.** A static import would
 //      pull Prisma, the email stack and the reminder sweep into every
 //      runtime that merely loads this module, including edge — which is a
 //      build break, not a runtime one. Nothing is imported at all unless we
 //      are about to use it.
+//
+// What is NOT a guard here, measured rather than assumed: `next build` on
+// this version does not invoke `register()` at all (a full production build
+// emits no `[scheduler]` line). So the runtime check above is about edge, not
+// about the builder. What makes a build-time invocation harmless if a future
+// Next starts doing it is that `startScheduler` UNREFS the timer and the
+// first tick is five minutes out — a build finishes long before one fires,
+// and an unref'd timer cannot be the reason a process refuses to exit.
 //
 // Safe as an in-process timer because `railway.json` pins
 // `"numReplicas": 1`. Two replicas would each run their own, and while the

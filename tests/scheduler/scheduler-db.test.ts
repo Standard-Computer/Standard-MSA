@@ -71,7 +71,12 @@ test("register() starts NO timer under DISABLE_INTERNAL_SCHEDULER=1", async () =
   assert.equal(start.startInternalScheduler(), "disabled");
 });
 
-test("register() starts no timer off the NODE runtime — edge and build must not sweep", async () => {
+// `edge` and an UNSET runtime, which are the two values that are not
+// `nodejs`. Deliberately not claiming anything about `next build`: measured
+// on this version, a full production build never invokes `register()` at all
+// (no `[scheduler]` line in its output), so the build is not what this guard
+// protects against — see the note in src/instrumentation.ts.
+test("register() starts no timer off the NODE runtime", async () => {
   for (const runtime of ["edge", undefined]) {
     start.stopInternalScheduler();
     if (runtime === undefined) delete process.env.NEXT_RUNTIME;
