@@ -51,9 +51,12 @@ export interface SnailMailMergeField {
  *
  * Named exactly as Stannp's `recipient[...]` parameters, because these are the
  * ones Stannp itself consumes for delivery rather than custom merge data.
- * `Recipient.address` on this install is one free-text column (no structured
- * address — GH #53 notes this, and capturing one is #54's problem), so what
- * fills these is #54's business; this list is what a template may reference.
+ *
+ * SHA-5899 / GH #54 Part A added the structured columns these are filled
+ * from — `Recipient.addressLine1`/`city`/`state`/`postalCode`/`country`,
+ * beside the still-untouched free-text `address`. The list here is unchanged
+ * by that and stays what a TEMPLATE may reference; which column feeds which
+ * parameter is the posting code's business, in Part B.
  */
 const ADDRESS_FIELDS: readonly SnailMailMergeField[] = [
   { name: "title", description: "Mr / Ms / Dr, when captured.", kind: "address", alwaysPresent: false },
@@ -80,9 +83,16 @@ const MERGE_FIELDS: readonly SnailMailMergeField[] = [
   { name: "client_name", description: "Who the agreement is with, as a human would say it.", kind: "merge", alwaysPresent: true },
   { name: "client_legal_name", description: "The client's legal entity name.", kind: "merge", alwaysPresent: false },
   { name: "client_company", description: "The client's company name.", kind: "merge", alwaysPresent: false },
-  { name: "client_address", description: "The client's address as captured on the send (free text).", kind: "merge", alwaysPresent: false },
+  { name: "client_address", description: "The client's address on one line — the free-text address when the send captured one, else the structured parts composed.", kind: "merge", alwaysPresent: false },
   { name: "client_email", description: "The client's email address.", kind: "merge", alwaysPresent: false },
   { name: "client_phone", description: "The client's phone number.", kind: "merge", alwaysPresent: false },
+  // SHA-5899 / GH #54. Filled from the structured address columns, never
+  // parsed out of the free-text one — so they are present on a send that
+  // captured a structured address and absent on one that did not. A template
+  // must read as complete without them (the `alwaysPresent: false` contract).
+  { name: "client_city", description: "The city in the client's structured address.", kind: "merge", alwaysPresent: false },
+  { name: "client_state", description: "The state or province in the client's structured address.", kind: "merge", alwaysPresent: false },
+  { name: "client_zip", description: "The ZIP / postal code in the client's structured address.", kind: "merge", alwaysPresent: false },
   { name: "signer_name", description: "The person signing. A company name is never substituted here.", kind: "merge", alwaysPresent: false },
   { name: "msp_name", description: "Your trading name, from Onboarding.", kind: "merge", alwaysPresent: true },
   { name: "msp_legal_name", description: "Your legal entity name, from Onboarding.", kind: "merge", alwaysPresent: false },

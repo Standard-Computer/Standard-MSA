@@ -25,6 +25,28 @@ function firstFilled(...candidates: string[]): string | undefined {
 }
 
 /**
+ * The structured address parts written as one line, or undefined when not one
+ * part was captured (SHA-5899 / GH #54).
+ *
+ * Only ever a FALLBACK for `client_address` — see the note there. The order
+ * is how a US envelope reads, and every part is optional, so a recipient
+ * holding only a city and a ZIP composes "Lincoln, NE 68502" rather than a
+ * line of stray punctuation.
+ */
+function composedAddress(recipient: RecipientInput): string | undefined {
+  const street = [recipient.addressLine1, recipient.addressLine2]
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  const locality = [recipient.city.trim(), [recipient.state.trim(), recipient.postalCode.trim()]
+    .filter((part) => part !== "")
+    .join(" ")]
+    .filter((part) => part !== "")
+    .join(", ");
+  const parts = [...street, locality, recipient.country.trim()].filter((part) => part !== "");
+  return parts.length === 0 ? undefined : parts.join(", ");
+}
+
+/**
  * Recipient-sourced tokens. The fallback chains are what a human would do
  * reading the form back: a send that captured only a company name still
  * names that company as the Client, rather than falling through to "the
@@ -35,9 +57,25 @@ export function recipientMergeVars(recipient: RecipientInput): MergeVars {
     client_name: firstFilled(recipient.fullName, recipient.companyName, recipient.legalName),
     client_legal_name: firstFilled(recipient.legalName, recipient.companyName, recipient.fullName),
     client_company: firstFilled(recipient.companyName, recipient.legalName),
-    client_address: firstFilled(recipient.address),
+    // FREE TEXT WINS (SHA-5899 / GH #54). The structured parts only fill this
+    // when the free-text column is empty, and the free-text value is never
+    // rewritten, reformatted or overwritten from them: it is what an operator
+    // typed for the notices clause of a contract, and a composed line that
+    // reordered or re-punctuated it would be this app editing an agreement's
+    // terms. The composition is the fallback for an install that captured the
+    // structured address first — a letter recipient, say — so the notices
+    // clause still names a real address instead of generic prose.
+    client_address: firstFilled(recipient.address) ?? composedAddress(recipient),
     client_email: firstFilled(recipient.email),
     client_phone: firstFilled(recipient.phone),
+    // The three tokens GH #48's catalog had to mark "not captured yet",
+    // because a one-field free-text address cannot answer them. Filled from
+    // the structured parts ONLY — never parsed back out of the free-text
+    // column, which is a guess this app does not make on a contract. The
+    // split helper in ./address.ts PROPOSES one for an operator to confirm.
+    client_city: firstFilled(recipient.city),
+    client_state: firstFilled(recipient.state),
+    client_zip: firstFilled(recipient.postalCode),
     // The signatory is a PERSON. A company name is not a signatory, so this
     // does not fall back to one — unsigned, it stays generic prose.
     signer_name: firstFilled(recipient.fullName),

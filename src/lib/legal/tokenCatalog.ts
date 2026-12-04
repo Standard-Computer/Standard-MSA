@@ -102,6 +102,15 @@ const PROBE_RECIPIENT: RecipientInput = {
   legalName: "Probe Company LLC",
   address: "1 Probe Way, Probeville",
   phone: "+1-555-0100",
+  // SHA-5899 / GH #54: the structured address, filled here for the same
+  // reason every other field is — the probe asks "which tokens CAN be
+  // produced", so a blank would answer "none of the address ones".
+  addressLine1: "1 Probe Way",
+  addressLine2: "Probe Suite",
+  city: "Probeville",
+  state: "PB",
+  postalCode: "00000",
+  country: "ZZ",
 };
 
 /** A fixed date, so the acceptance-token probe is deterministic. */
@@ -264,7 +273,7 @@ const TOKEN_PROSE: Record<string, { meaning: string; source: string; filled: str
   },
   client_address: {
     meaning: "The client's address, for notices.",
-    source: "the recipient on a send",
+    source: "the recipient on a send (the Address box, else their postal address in parts)",
     filled: "22 Bay Road, Lincoln, NE 68502",
   },
   client_email: {
@@ -282,19 +291,28 @@ const TOKEN_PROSE: Record<string, { meaning: string; source: string; filled: str
     source: "not captured yet — the recipient form has no field for it",
     filled: "Harbor Dental",
   },
+  // SHA-5899 / GH #54 Part A is the lane that filled these three. They were
+  // "not captured yet" for as long as a recipient's address was ONE free-text
+  // box; the send form and the API now capture it in parts as well, so these
+  // read from the structured columns. `status` flips on its own — it is
+  // computed from what `recipientMergeVars` really emits — and what had to
+  // change here is the one thing no code knows: where the value comes from.
+  //
+  // Never parsed back out of the free-text box: that is a guess, and GH #54
+  // keeps it a proposal an operator confirms (src/lib/sends/address.ts).
   client_city: {
     meaning: "The city in the client's address.",
-    source: "not captured yet — the recipient address is captured as one field",
+    source: "the recipient on a send (their postal address in parts)",
     filled: "Lincoln",
   },
   client_state: {
     meaning: "The state or province in the client's address.",
-    source: "not captured yet — the recipient address is captured as one field",
+    source: "the recipient on a send (their postal address in parts)",
     filled: "NE",
   },
   client_zip: {
     meaning: "The postal code in the client's address.",
-    source: "not captured yet — the recipient address is captured as one field",
+    source: "the recipient on a send (their postal address in parts)",
     filled: "68502",
   },
   signer_name: {
