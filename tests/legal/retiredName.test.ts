@@ -9,7 +9,7 @@
 // FOUR test files that did not exist when the issue was filed — they arrived
 // on lanes merged in between, each carrying the old name in a fixture. The
 // name grows back by default, through any lane that copies an existing
-// fixture. So the criterion is asserted here, over every tracked file,
+// fixture. So the criterion is asserted here, over every file in the repo,
 // rather than measured once by hand.
 //
 // WHY THIS FILE DOES NOT CONTAIN THE NAME IT HUNTS. It would be the hit. The
@@ -43,11 +43,28 @@ const AGREEMENT = "Agree" + "ment";
 /** Built here, from fragments, independent of the module under test. */
 const NEEDLE = new RegExp(`${MANAGED}[ -]${SERVICE}s?[ -]${AGREEMENT}`, "i");
 
-/** Every file git tracks, as repo-relative paths. */
-function trackedFiles(): string[] {
-  return execFileSync("git", ["ls-files", "-z"], { cwd: REPO, encoding: "utf8" })
-    .split("\0")
-    .filter((p) => p.length > 0);
+/**
+ * Every file in the repo that is not gitignored, as repo-relative paths.
+ *
+ * `--others --exclude-standard` alongside the tracked set, which matters more
+ * than it looks: `git ls-files` alone does not see a file that has been
+ * CREATED but never `git add`ed, so a brand-new source file is invisible to
+ * this fence until it is staged. That is not academic — it is how the first
+ * run of this very lane passed locally and then failed on CI, on a literal in
+ * src/lib/legal/retiredNames.ts, because the full local suite ran before the
+ * commit. Including untracked-but-not-ignored files closes the window, and
+ * `--exclude-standard` keeps node_modules/ and .next/ out.
+ */
+function scannableFiles(): string[] {
+  const out = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  // `--cached` and `--others` can both list a path in some index states; the
+  // scan is idempotent per line, but de-duplicate so a failure is reported
+  // once rather than twice.
+  return [...new Set(out.split("\0").filter((p) => p.length > 0))];
 }
 
 test("the fence's own needle is real, and matches the module's", () => {
@@ -124,13 +141,13 @@ test("the draft-editor notice fires on a stale draft and clears itself", () => {
   assert.ok(!carriesRetiredAgreementName(""));
 });
 
-test("no tracked file names the agreement the retired way", () => {
-  const files = trackedFiles();
+test("no file in the repo names the agreement the retired way", () => {
+  const files = scannableFiles();
   // VACUITY GUARD. If `git ls-files` ever returns nothing — no repo, wrong
   // cwd, a harness that copies sources without .git — the loop below would
   // pass over the empty set and report success. This repo has hundreds of
   // tracked files; the threshold only has to rule out "almost none".
-  assert.ok(files.length > 100, `only ${files.length} tracked files found — the scan is vacuous`);
+  assert.ok(files.length > 100, `only ${files.length} files found — the scan is vacuous`);
 
   const hits: string[] = [];
   let scanned = 0;

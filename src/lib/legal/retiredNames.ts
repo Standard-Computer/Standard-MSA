@@ -42,8 +42,11 @@ export const CURRENT_AGREEMENT_NAME = "Master Service Agreement";
 
 /**
  * Matches the retired name in either spelling that was ever in the repo —
- * singular or plural "Service", separated by a space or a hyphen (prose in
- * the README and the self-hosting guide used "managed-services agreement").
+ * singular or plural "Service", separated by a space or by a hyphen, since
+ * the README and the self-hosting guide carried the hyphenated form in prose.
+ * The example is described rather than written for the reason given above:
+ * the fence in tests/legal/retiredName.test.ts scans this file too, and it
+ * caught exactly that mistake on this line.
  *
  * Deliberately requires the word "agreement" to follow. The defined terms
  * GH #47 §3 KEEPS — "Managed Services" and "Managed Devices" as the names of
