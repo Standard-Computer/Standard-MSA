@@ -183,6 +183,13 @@ export const SURFACES: readonly Surface[] = [
   // the first-match-wins order above is what keeps this a screen of its own
   // (SHA-5908). Next's own router prefers the static segment the same way.
   { pattern: "/sends/emails", kind: "operator", refusal: "redirect" },
+  // Bulk "Send now"'s confirm screen (SHA-5945 / GH #51 §1), for the reason
+  // above: "send-now" is a literal segment that `/sends/[id]` would swallow,
+  // and it is listed rather than left to UNMATCHED because it resolves a
+  // selection of real sends and renders their addresses — "deny by default
+  // happening to be right" is not the same as having decided. A SCREEN, so
+  // `redirect`: the thing that sends is the server action its form posts.
+  { pattern: "/sends/send-now", kind: "operator", refusal: "redirect" },
   // The same screen over the "No send yet" subject (SHA-5933 / GH #50 §6).
   // Two segments deep, so `/sends/[id]` cannot swallow it, but listed beside
   // its twin rather than left to UNMATCHED for the twin's reason: it resolves
