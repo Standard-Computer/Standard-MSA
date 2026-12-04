@@ -114,6 +114,26 @@ export const OTHER_KIND_NEEDS_A_NAME =
   'Choosing "Other" needs the agreement\'s real name in the custom-kind box — ' +
   'e.g. "Statement of Work", which is stored as statement-of-work. "Other" is not a kind.';
 
+/**
+ * Should the custom-kind box be on screen?
+ *
+ * The progressive-enhancement rule of GH #48 §B1, as a pure function so it
+ * is an ASSERTED invariant rather than a comment on a client component the
+ * unit suite cannot render (the suite runs under `--conditions=react-server`,
+ * where client hooks do not exist).
+ *
+ * The load-bearing clause is `!hydrated`. It is what makes the box visible
+ * in the server HTML, and therefore what makes the screen work with no
+ * JavaScript — and it also means that if hydration never happens for any
+ * reason, the failure mode is the no-JS experience rather than a control the
+ * operator cannot reach. Dropping it would hide "Other"'s input from every
+ * no-JS visitor, which is the one regression here that silently removes a
+ * feature; tests/legal/authoring.test.ts pins all three cases.
+ */
+export function showCustomKindBox(hydrated: boolean, selectedKind: string): boolean {
+  return !hydrated || selectedKind === OTHER_KIND_OPTION;
+}
+
 export const DOCUMENT_KIND_RULE =
   'A kind is lowercase a-z, 0-9 and hyphens, up to 40 characters: a typed name like "Statement of Work" ' +
   "is normalized to statement-of-work. A name that matches a known kind is stored as that kind.";

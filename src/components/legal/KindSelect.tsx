@@ -28,7 +28,7 @@ import { useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_DOCUMENT_KIND,
   DOCUMENT_KIND_RULE,
-  OTHER_KIND_OPTION,
+  showCustomKindBox,
 } from "@/lib/legal/authoringRules";
 
 export type KindOption = {
@@ -69,7 +69,7 @@ export function KindSelect({
   const [kind, setKind] = useState(defaultValue);
   const hydrated = useHydrated();
 
-  const showCustom = !hydrated || kind === OTHER_KIND_OPTION;
+  const showCustom = showCustomKindBox(hydrated, kind);
 
   return (
     <>

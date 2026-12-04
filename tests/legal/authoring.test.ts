@@ -7,6 +7,8 @@ import "../email/setup";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import {
   DEFAULT_DOCUMENT_KIND,
@@ -21,6 +23,7 @@ import {
   openDraft,
   resolveDocumentKind,
   serializeVersionDefaults,
+  showCustomKindBox,
 } from "../../src/lib/legal/authoringRules";
 import { EXCLUSIVE_KINDS, isExclusiveKind } from "../../src/lib/legal/authoring";
 import { STARTER_TEMPLATES, starterTemplate, TEMPLATE_DISCLAIMER } from "../../src/lib/legal/templates";
@@ -408,4 +411,55 @@ test("no hard-coded dollar amounts or percentages in template prose", () => {
       assert.ok(t.bodyMarkdown.includes(`{{${key}}}`), `${t.slug}: unused default ${key}`);
     }
   }
+});
+
+test("the custom-kind box's visibility rule keeps the no-JS path working", () => {
+  // SHA-5946 / GH #48 §B1. The unit suite runs under
+  // --conditions=react-server and cannot render a client component, so the
+  // RULE is extracted and asserted here instead of living only as a comment
+  // in KindSelect.tsx.
+
+  // Before hydration — which is the server HTML every no-JS visitor gets, and
+  // also what a visitor sees if hydration never completes — the box is on
+  // screen for EVERY kind. This is the clause that must not be dropped.
+  for (const kind of [...Object.keys(DOCUMENT_KIND_LABELS), OTHER_KIND_OPTION, "statement-of-work", ""]) {
+    assert.equal(showCustomKindBox(false, kind), true, `no-JS must show the box for kind="${kind}"`);
+  }
+
+  // Once JavaScript is driving the page, it is hidden for a known kind and
+  // shown for the sentinel — the enhancement Sean asked for.
+  assert.equal(showCustomKindBox(true, OTHER_KIND_OPTION), true);
+  assert.equal(showCustomKindBox(true, DEFAULT_DOCUMENT_KIND), false);
+  assert.equal(showCustomKindBox(true, "hipaa-baa"), false);
+  assert.equal(showCustomKindBox(true, "website-terms"), false);
+  assert.equal(showCustomKindBox(true, "statement-of-work"), false);
+
+  // Hiding it is presentation only: a value left in the box while a known
+  // kind is selected is IGNORED rather than stored, which is what makes
+  // "unhidden and ignored" a correct no-JS degradation.
+  assert.equal(kindOf(DEFAULT_DOCUMENT_KIND, "Statement of Work"), "msa");
+});
+
+test("the custom-kind input is never `required`", () => {
+  // The one regression that would break submitting a plain MSA with no
+  // JavaScript: `required` on a box the enhancement hides. Without JS the box
+  // is visible and empty, and the browser would refuse the submit with a
+  // message about a field the operator has no reason to fill.
+  //
+  // Asserted against the component source, following the precedent in
+  // tests/ui/readable-text.test.ts for pinning a markup fact the
+  // react-server suite cannot render.
+  const source = readFileSync(
+    path.join(process.cwd(), "src/components/legal/KindSelect.tsx"),
+    "utf8",
+  );
+  const input = /<input\b[\s\S]*?id="customKind"[\s\S]*?\/>/.exec(source);
+  assert.ok(input, "KindSelect no longer renders an input#customKind");
+  // Comments stripped first: the JSX carries a `// Deliberately NOT
+  // required` note, and an assertion that matched the prose explaining the
+  // rule rather than the attributes implementing it would be a dead guard.
+  const attributes = input![0].replace(/\/\/[^\n]*/g, "");
+  assert.doesNotMatch(attributes, /\brequired\b/, "the custom-kind box must never be required");
+  // And it must still post under the name createDocumentAction reads.
+  assert.match(attributes, /name="customKind"/);
 });
