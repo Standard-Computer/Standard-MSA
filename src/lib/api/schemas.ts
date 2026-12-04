@@ -228,7 +228,9 @@ export const SendEventSchema = z.object({
       "What happened. `clicked` and `viewed` are stronger evidence than `opened` and all " +
         "three report as status `opened`. `reminder_sent` is a reminder WE sent: it changes " +
         "the send's status not at all, it is not a second `sent`, and it does not count in " +
-        "any Sent figure.",
+        "any Sent figure. `reminder_stopped` is the recipient asking for no more reminders " +
+        "about this one send: also no status change, and NOT a `declined` — the agreement " +
+        "is still open and their link still works.",
     ),
   occurredAt: z.iso.datetime(),
   meta: z

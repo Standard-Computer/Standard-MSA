@@ -24,11 +24,29 @@ import { join } from "node:path";
 const REPO = join(import.meta.dirname, "..", "..");
 const MIGRATIONS = join(REPO, "prisma", "migrations");
 
-/** This lane's migration directory, found by name rather than pinned to a timestamp. */
+/**
+ * EVERY migration this lane ships, found by suffix rather than pinned to a
+ * timestamp.
+ *
+ * Part B added a second one (`_sha5898_scheduler_state`), and a guard scoped
+ * to Part A's directory by name would have let it through unread — which is
+ * how an add-only bar quietly stops covering the lane it was written for. So
+ * the destructive-statement check below runs over this whole list, and a
+ * third migration here is covered the moment it is named.
+ */
+const LANE_MIGRATION_SUFFIXES = ["_sha5898_reminders", "_sha5898_scheduler_state"] as const;
+
+function migrationDirs(): string[] {
+  return LANE_MIGRATION_SUFFIXES.map((suffix) => {
+    const found = readdirSync(MIGRATIONS).filter((d) => d.endsWith(suffix));
+    assert.equal(found.length, 1, `expected exactly one ${suffix} migration, got ${found}`);
+    return found[0];
+  });
+}
+
+/** Part A's own migration — the one the populated-database half stages around. */
 function migrationDir(): string {
-  const found = readdirSync(MIGRATIONS).filter((d) => d.endsWith("_sha5898_reminders"));
-  assert.equal(found.length, 1, `expected exactly one sha5898_reminders migration, got ${found}`);
-  return found[0];
+  return migrationDirs()[0];
 }
 
 const stageDir = mkdtempSync(join(tmpdir(), "sha5898-migrate-"));
@@ -95,12 +113,11 @@ after(async () => {
 
 // ── The SQL itself ─────────────────────────────────────────────────────────
 
-test("the migration SQL contains no destructive statement", () => {
-  const dir = migrationDir();
+/** The SQL statements of one migration, comments stripped. */
+function statementsOf(dir: string): string[] {
   // eslint-disable-next-line security/detect-non-literal-fs-filename
   const sql = readFileSync(join(MIGRATIONS, dir, "migration.sql"), "utf8");
-
-  const statements = sql
+  return sql
     .split(";")
     .map((chunk) =>
       chunk
@@ -111,29 +128,47 @@ test("the migration SQL contains no destructive statement", () => {
         .trim(),
     )
     .filter((chunk) => chunk !== "");
-  assert.ok(statements.length > 0, "read no statements — this guard would pass vacuously");
+}
 
-  for (const statement of statements) {
-    for (const forbidden of [
-      /^DROP\b/i,
-      /\bDROP (TABLE|COLUMN|INDEX)\b/i,
-      /^DELETE\b/i,
-      /^UPDATE\b/i,
-      /\bRENAME\b/i,
-      /^PRAGMA\b/i,
-    ]) {
-      assert.equal(
-        forbidden.test(statement),
-        false,
-        `destructive statement in ${dir}: ${statement.slice(0, 120)}`,
-      );
+test("NO migration in this lane contains a destructive statement", () => {
+  const dirs = migrationDirs();
+  assert.equal(dirs.length, LANE_MIGRATION_SUFFIXES.length, "every named migration was found");
+
+  for (const dir of dirs) {
+    const statements = statementsOf(dir);
+    assert.ok(
+      statements.length > 0,
+      `read no statements from ${dir} — this guard would pass vacuously`,
+    );
+
+    for (const statement of statements) {
+      for (const forbidden of [
+        /^DROP\b/i,
+        /\bDROP (TABLE|COLUMN|INDEX)\b/i,
+        /^DELETE\b/i,
+        /^UPDATE\b/i,
+        /\bRENAME\b/i,
+        /^PRAGMA\b/i,
+      ]) {
+        assert.equal(
+          forbidden.test(statement),
+          false,
+          `destructive statement in ${dir}: ${statement.slice(0, 120)}`,
+        );
+      }
     }
   }
+});
 
-  // And positively: the only thing it does to an EXISTING table is add
-  // nullable columns. A NOT NULL addition would need a default or a rewrite.
+test("the only changes to an EXISTING table are Part A's two nullable columns", () => {
+  // Across BOTH of the lane's migrations: Part B's adds a table and must
+  // touch no existing one at all. A NOT NULL addition would need a default
+  // or a rewrite, and a rewrite is where evidence rows get reshaped.
+  const altered = migrationDirs().flatMap((dir) =>
+    statementsOf(dir).filter((s) => /^ALTER TABLE/i.test(s)),
+  );
   assert.deepEqual(
-    statements.filter((s) => /^ALTER TABLE/i.test(s)),
+    altered,
     [
       'ALTER TABLE "Send" ADD COLUMN "reminderEnabledAt" DATETIME',
       'ALTER TABLE "Send" ADD COLUMN "reminderStopMode" TEXT',

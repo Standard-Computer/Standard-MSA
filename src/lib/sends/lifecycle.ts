@@ -14,7 +14,8 @@
  * asserted in tests/sends/lifecycle.test.ts).
  *
  * `reminder_sent` (SHA-5898 / GH #52) is the first member with NO status
- * effect — see EVENT_STATUS below.
+ * effect, and `reminder_stopped` (Part B) the second — see EVENT_STATUS
+ * below.
  */
 export const SEND_EVENT_TYPES = [
   "created",
@@ -27,6 +28,7 @@ export const SEND_EVENT_TYPES = [
   "declined",
   "bounced",
   "reminder_sent",
+  "reminder_stopped",
 ] as const;
 
 export type SendEventType = (typeof SEND_EVENT_TYPES)[number];
@@ -113,6 +115,16 @@ const STATUS_RANK: Record<SendStatus, number> = {
  * column backwards. A declared null is also why the type stays `Record<
  * SendEventType, …>` rather than a partial map — a new event type still has
  * to state its status effect, and "I forgot" cannot read as "no effect".
+ *
+ * `reminder_stopped` (Part B) maps to NULL too, and for a sharper reason
+ * than "it is also about reminders". It is the recipient clicking "Stop
+ * these reminders" in a reminder email, and it says NOTHING about the
+ * agreement: they have not read it, signed it or refused it, and the link
+ * still works. The nearest tempting rung is `declined`, which would be a lie
+ * in the one table that is evidence — "stop emailing me about this" is not
+ * "I will not sign this", and a terminal status recorded on an agreement
+ * somebody is still thinking about would be unrecoverable, because status
+ * only moves forward.
  */
 const EVENT_STATUS: Record<SendEventType, SendStatus | null> = {
   created: "created",
@@ -125,6 +137,7 @@ const EVENT_STATUS: Record<SendEventType, SendStatus | null> = {
   declined: "declined",
   bounced: "bounced",
   reminder_sent: null,
+  reminder_stopped: null,
 };
 
 /** The status this event implies, or null when it implies no change. */
