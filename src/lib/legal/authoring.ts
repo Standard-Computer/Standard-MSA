@@ -354,7 +354,10 @@ export async function publishWithExclusivity(
         `“${outcome.conflict.title}” (/legal/${outcome.conflict.slug}) is the ` +
         `${outcome.conflict.kind.toUpperCase()} currently in force. An install publishes one ` +
         `${outcome.conflict.kind.toUpperCase()} at a time, so publishing this one retires it. ` +
-        `It stays readable at /legal/${outcome.conflict.slug}, labelled superseded.`,
+        `It stays readable at /legal/${outcome.conflict.slug}, labelled superseded. ` +
+        `Any signature link already sent for it that has not been signed yet stops ` +
+        `working: those recipients see a replacement message instead of a signing page. ` +
+        `Signatures already taken are unaffected.`,
     };
   }
 

@@ -173,7 +173,16 @@ Retiring is **not** deleting. A superseded agreement keeps every published
 version, keeps the version IDs a client may have cited, and stays readable
 and downloadable at its own URL marked *superseded* — so a client who
 accepted it can still retrieve exactly what they signed. It simply stops
-being listed at `/legal` as what is in force. The same rule applies over the
+being listed at `/legal` as what is in force.
+
+Retiring **does** stop signatures that were still in flight. Any signature
+link you had already sent for that agreement and nobody had signed yet stops
+working the moment you publish the replacement: those recipients see a
+message naming the new agreement instead of a signing page, and they need a
+fresh send. Signatures already taken are untouched — that recipient's link
+keeps working and keeps showing the copy they signed. The screen tells you
+this at the point of confirming, and `/sends` marks the affected rows
+*Superseded* afterwards. The same rule applies over the
 API (`retirePrevious`, see [docs/API.md](API.md)), so there is no door that
 skips the question. BAAs and Website Terms are unaffected: publishing one
 retires nothing, and two BAAs for two clients can be in force at once.

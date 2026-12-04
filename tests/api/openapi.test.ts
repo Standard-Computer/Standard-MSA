@@ -11,7 +11,7 @@ import path from "node:path";
 
 import { buildOpenApiDocument } from "../../src/lib/api/openapi";
 import { IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
-import { serializeDocument } from "../../src/lib/api/serializers";
+import { serializeDocument, serializeSend } from "../../src/lib/api/serializers";
 
 const doc = buildOpenApiDocument("https://msa.example.com") as {
   openapi: string;
@@ -131,6 +131,59 @@ test("the Document schema describes exactly what serializeDocument emits", () =>
   );
   assert.equal(withVersions.retiredAt, "1970-01-01T00:00:00.000Z");
   assert.deepEqual(Object.keys(withVersions).filter((k) => !(k in emitted)), ["versions"]);
+});
+
+test("the Send schema describes exactly what serializeSend emits", () => {
+  // SHA-5875 / GH #45. `superseded` was added to the serializer so an
+  // integration can see that a send's link has been voided without inferring
+  // it; the spec is what tells it the field exists. Same two-way pin as the
+  // Document one above, and for the same reason — these are hand-kept in
+  // different files.
+  const row = {
+    id: 1,
+    token: "a".repeat(32),
+    status: "sent",
+    createdAt: new Date(0),
+    sentAt: null,
+    acceptedAt: null,
+    recipient: {
+      id: 2,
+      email: "someone@example.test",
+      fullName: null,
+      companyName: null,
+      legalName: null,
+      address: null,
+      phone: null,
+      createdAt: new Date(0),
+    },
+    documentVersion: {
+      version: 1,
+      document: { slug: "msa", title: "Managed Services Agreement", retiredAt: null },
+    },
+    acceptance: null,
+  };
+  const emitted = serializeSend(row, "https://msa.example.com");
+  const described = doc.components.schemas.Send as { properties: Record<string, unknown> };
+  assert.deepEqual(Object.keys(emitted).sort(), Object.keys(described.properties).sort());
+
+  // And the field tracks the document, in BOTH polarities — a pin that only
+  // ever saw `false` would pass against a serializer that hard-coded it.
+  assert.equal(emitted.superseded, false);
+  assert.equal(
+    serializeSend(
+      { ...row, documentVersion: { ...row.documentVersion, document: { ...row.documentVersion.document, retiredAt: new Date(0) } } },
+      "https://msa.example.com",
+    ).superseded,
+    true,
+  );
+
+  // SendCreated is Send plus `delivery`, so the same pin covers it.
+  const createdProps = (doc.components.schemas.SendCreated as { properties: Record<string, unknown> })
+    .properties;
+  assert.deepEqual(
+    Object.keys(createdProps).filter((k) => !(k in emitted)),
+    ["delivery"],
+  );
 });
 
 test("the published Idempotency-Key maxLength is the enforced limit, not a copy", () => {

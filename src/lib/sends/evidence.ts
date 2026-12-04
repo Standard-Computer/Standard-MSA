@@ -8,10 +8,12 @@
 // the question anyone asks.
 
 import { prisma } from "@/lib/db";
+import { activeConflict } from "@/lib/legal/authoring";
 import type { GeoHint } from "@/lib/visits/visits";
 import { parseMergeVars } from "./merge";
 import { renderSendDocument } from "./render";
 import { appendSendEvent, sendById, sendByToken, type SendWithTrail } from "./sends";
+import { isSupersededSend, supersededLinkMessage } from "./superseded";
 
 /** Schema tag on every evidence blob, so a later reader knows the shape. */
 export const EVIDENCE_SCHEMA = "standard-msa/acceptance-evidence/1";
@@ -54,6 +56,25 @@ export type AcceptOutcome =
   | { ok: false; error: string };
 
 /**
+ * The refusal a voided signature link gets, naming what replaced it
+ * (SHA-5875 / GH #45).
+ *
+ * One async helper rather than `activeConflict()` + the formatter copied at
+ * each site. The lookup is `activeConflict()`, which the two create doors
+ * already share for exactly the reason given at
+ * src/app/sends/actions.ts:70 — so no door can name a different agreement as
+ * the one in force. `src/app/sends/actions.ts`'s `resendAction` imports this
+ * too; the wording is the same fact, so it is the same string.
+ *
+ * It lives here and not in ./superseded.ts because that module is PURE and
+ * `src/lib/api/serializers.ts` imports it; pulling `activeConflict()` in
+ * there would drag prisma into the serializers.
+ */
+export async function supersededLinkRefusal(send: SendWithTrail): Promise<string> {
+  return supersededLinkMessage(send, await activeConflict(send.documentVersion.document));
+}
+
+/**
  * Record an acceptance.
  *
  * Idempotent on purpose: a double-submitted form, or a recipient hitting
@@ -65,12 +86,27 @@ export type AcceptOutcome =
  * changes their mind is a normal human sequence, and the trail keeps both
  * acts. The status column resolves it because `accepted` outranks
  * `declined` (see ./lifecycle.ts), so no special case is needed here.
+ *
+ * A SUPERSEDED agreement is refused (SHA-5875 / GH #45), and refused HERE
+ * rather than in `acceptAction`: a server action is a POST endpoint on its
+ * page's path, so a guard on the viewer page would leave the write reachable
+ * by anyone who can derive an action id — the same bypass class #44's review
+ * caught twice on `createSend()`. This is the chokepoint, so the page's
+ * notice is cosmetic and this is the rule.
  */
 export async function acceptSend(token: string, input: AcceptInput): Promise<AcceptOutcome> {
   const send = await sendByToken(token);
   if (!send) return { ok: false, error: "This agreement link is not valid." };
   if (send.acceptance) {
     return { ok: true, send, alreadyAccepted: true };
+  }
+  // AFTER the idempotency check above, deliberately: a recipient who signed
+  // before the agreement was superseded still gets their own acceptance back
+  // unchanged, which is the half of Sean's ruling that says existing signed
+  // acceptances stay intact. Nothing here writes, so no AcceptanceRecord can
+  // be created on this path.
+  if (isSupersededSend(send)) {
+    return { ok: false, error: await supersededLinkRefusal(send) };
   }
   const acceptorName = input.acceptorName.trim().slice(0, 200);
   if (acceptorName === "") {
@@ -223,6 +259,15 @@ export async function declineSend(token: string, input: DeclineInput): Promise<D
   if (!send) return { ok: false, error: "This agreement link is not valid." };
   if (send.acceptance) {
     return { ok: false, error: "This agreement has already been accepted." };
+  }
+  // Decline is refused on a superseded agreement too, not just accept
+  // (SHA-5875 / GH #45). The panel carries both buttons, and a link Sean has
+  // ruled non-functional must not have a half that still works — a decline
+  // writes a `declined` event, which would roll the send's status forward
+  // over an agreement this install has already replaced. Same message as
+  // accept's, from the same helper.
+  if (isSupersededSend(send)) {
+    return { ok: false, error: await supersededLinkRefusal(send) };
   }
 
   let frozen: { bodyMarkdown?: string; bodyHash: string } | null = null;
