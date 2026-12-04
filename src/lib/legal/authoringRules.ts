@@ -74,7 +74,6 @@ export function documentKindLabel(kind: string): string {
   // `Object.hasOwn`, not `??`: a stored kind is data, and `DOCUMENT_KIND_LABELS["constructor"]`
   // would otherwise find a function on the prototype and return it.
   if (Object.hasOwn(DOCUMENT_KIND_LABELS, kind)) {
-    // eslint-disable-next-line security/detect-object-injection -- guarded above.
     return DOCUMENT_KIND_LABELS[kind];
   }
   const words = kind.split("-").filter((word) => word !== "");
@@ -199,7 +198,6 @@ export function normalizeDocumentKind(raw: string): DocumentKindResolution {
   return {
     ok: true,
     kind: known,
-    // eslint-disable-next-line security/detect-object-injection -- `known` is
     // a DOCUMENT_KIND_LABELS key, returned by knownKindFor.
     note: `Created as the ${DOCUMENT_KIND_LABELS[known]} kind.`,
   };

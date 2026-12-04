@@ -139,10 +139,15 @@ test("a typed kind is capped at 40 characters and never ends in a hyphen", () =>
   assert.equal(kindOf(onHyphen), "managed-services-agreement-schedule-one");
   assert.doesNotMatch(kindOf(onHyphen), /-$/);
   assert.equal(kindOf(onHyphen).length, 39, "the exposed hyphen must be stripped, not kept");
-  // Every normalized kind is a legal kebab label.
+  // Every normalized kind is a legal kebab label. Checked as a flat
+  // character class plus two edge tests, for the reason DOCUMENT_SLUG_RE
+  // carries: a nested quantifier here trips security/detect-unsafe-regex.
   for (const raw of [long, onHyphen, "A".repeat(200), "x y ".repeat(40)]) {
-    assert.match(kindOf(raw), /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/, `${raw} normalized badly`);
-    assert.ok(kindOf(raw).length <= DOCUMENT_KIND_MAX_LENGTH);
+    const stored = kindOf(raw);
+    assert.match(stored, /^[a-z0-9-]+$/, `${raw} normalized badly`);
+    assert.doesNotMatch(stored, /^-/, `${raw} normalized to a leading hyphen`);
+    assert.doesNotMatch(stored, /-$/, `${raw} normalized to a trailing hyphen`);
+    assert.ok(stored.length <= DOCUMENT_KIND_MAX_LENGTH);
   }
 });
 

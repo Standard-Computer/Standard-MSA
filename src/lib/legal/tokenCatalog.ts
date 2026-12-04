@@ -163,7 +163,6 @@ function groupFor(name: string, derived: ReturnType<typeof derivedTokenNames>): 
 function shippedDefault(name: string): string | null {
   for (const template of STARTER_TEMPLATES) {
     if (Object.hasOwn(template.variables, name)) {
-      // eslint-disable-next-line security/detect-object-injection -- guarded above.
       return template.variables[name];
     }
   }
@@ -173,7 +172,6 @@ function shippedDefault(name: string): string | null {
 /** The generic public wording for a token, if the public surface has one. */
 function genericWording(name: string): string | null {
   if (!Object.hasOwn(GENERIC_PUBLIC, name)) return null;
-  // eslint-disable-next-line security/detect-object-injection -- guarded above.
   return GENERIC_PUBLIC[name];
 }
 

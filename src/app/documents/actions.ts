@@ -64,9 +64,22 @@ export async function createDocumentAction(formData: FormData): Promise<void> {
     slug: text(formData, "slug"),
     title: text(formData, "title"),
     kind: text(formData, "kind"),
+    // SHA-5946 / GH #48 §B1. Posted by every submit, including a plain MSA
+    // one (the box stays in the server HTML for the no-JS path), and read
+    // only when the Kind is the "other" sentinel.
+    customKind: text(formData, "customKind"),
   });
   if (!result.ok) finish("/documents/new", false, result.message);
-  finish(`/documents/${result.document.slug}`, true, "Document created. Start its first draft below.");
+  // `kindNote` is set only when the typed name landed on a known kind under
+  // another spelling — "Master Service Agreement" stores `msa`. Saying so is
+  // GH #48's acceptance line: the operator must not have to discover it.
+  finish(
+    `/documents/${result.document.slug}`,
+    true,
+    result.kindNote
+      ? `Document created. ${result.kindNote} Start its first draft below.`
+      : "Document created. Start its first draft below.",
+  );
 }
 
 /**

@@ -11,6 +11,7 @@ import path from "node:path";
 
 import { buildOpenApiDocument } from "../../src/lib/api/openapi";
 import { IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
+import { DOCUMENT_KIND_MAX_LENGTH, resolveDocumentKind } from "../../src/lib/legal/authoringRules";
 import { serializeDocument, serializeSend } from "../../src/lib/api/serializers";
 import { SEND_FILTERS, SEND_FILTER_PARAM_SPECS } from "../../src/lib/sends/filters";
 import { SEND_ORIGINS } from "../../src/lib/sends/origin";
@@ -105,6 +106,48 @@ test("spec paths and route files pin each other, both directions", () => {
     if (file.includes("openapi.json")) continue;
     assert.ok(specFiles.has(file), `route file ${file} is not documented in the OpenAPI spec`);
   }
+});
+
+test("the published `kind` description is the rule createDocument actually applies", () => {
+  // SHA-5946 / GH #48 §10. `kind` stays a free-form string in the schema
+  // because normalization belongs to createDocument, which the form and this
+  // endpoint share. That makes the DESCRIPTION the only place an integrator
+  // learns what will be stored — so it is pinned to the behaviour in both
+  // directions: every claim the sentence makes is asserted against
+  // resolveDocumentKind, and a rule that changed without the sentence
+  // changing reds here.
+  const described = (
+    doc.components.schemas.DocumentCreate as {
+      properties: { kind: { description: string; maxLength?: number } };
+    }
+  ).properties.kind;
+
+  // 1. The kebab normalization, by its own example.
+  assert.match(described.description, /lowercase-kebab/);
+  assert.match(described.description, /"Statement of Work" is stored as "statement-of-work"/);
+  const typed = resolveDocumentKind("Statement of Work");
+  assert.equal(typed.ok && typed.kind, "statement-of-work");
+
+  // 2. The 40-character cap — stated, and enforced by the schema too.
+  assert.match(described.description, /capped at 40 characters/);
+  assert.equal(described.maxLength, DOCUMENT_KIND_MAX_LENGTH);
+  assert.equal(DOCUMENT_KIND_MAX_LENGTH, 40);
+  const long = resolveDocumentKind("A".repeat(60) + " Agreement");
+  assert.ok(long.ok && long.kind.length <= 40);
+
+  // 3. The known-kind collision, by its own example.
+  assert.match(described.description, /"Master Service Agreement" → "msa"/);
+  const aliased = resolveDocumentKind("Master Service Agreement");
+  assert.equal(aliased.ok && aliased.kind, "msa");
+
+  // 4. `other` is refused — the acceptance line, promised to API callers.
+  assert.match(described.description, /The literal "other" is rejected/);
+  assert.equal(resolveDocumentKind("other").ok, false);
+
+  // 5. And the documented default still holds for an omitted kind.
+  assert.match(described.description, /default "msa"/);
+  const omitted = resolveDocumentKind("");
+  assert.equal(omitted.ok && omitted.kind, "msa");
 });
 
 test("the Document schema describes exactly what serializeDocument emits", () => {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { prisma } from "@/lib/db";
+import { VariableReference } from "@/components/legal/VariableReference";
 import { openDraft } from "@/lib/legal/authoringRules";
 import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
@@ -124,7 +125,8 @@ export default async function DraftEditorPage({
               />
               <p className="mt-1 text-xs text-slate-500">
                 Defaults for tokens that are neither MSP identity ({"{{msp_name}}"}, {"{{venue}}"}, …) nor
-                recipient details ({"{{client_legal_name}}"}, {"{{signer_name}}"}, …).
+                recipient details ({"{{client_legal_name}}"}, {"{{signer_name}}"}, …). Every token is
+                listed under the editor.
               </p>
             </div>
             <div>
@@ -193,6 +195,16 @@ export default async function DraftEditorPage({
             <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
           </div>
         </section>
+      </div>
+
+      {/* SHA-5946 / GH #48 §A5: the same panel /documents/new shows, here
+          because this is where a body is actually written. It is given the
+          SAVED body and the `unresolved` list from the render above, so its
+          "variables used in this body" states and the warning at the top of
+          this page are the same measurement — they cannot disagree.
+          Collapsed, because the editor is this screen's subject. */}
+      <div className="mt-10 border-t border-slate-200 pt-8">
+        <VariableReference body={draft.bodyMarkdown} unresolved={unresolved} collapsed />
       </div>
     </main>
   );

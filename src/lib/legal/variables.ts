@@ -157,7 +157,6 @@ function mspTokenValue(key: string, msp: MspValues): string | null {
   // rendered object where the switch returned null and fell through to the
   // labelled blank.
   if (!Object.hasOwn(MSP_TOKEN_RESOLVERS, key)) return null;
-  // eslint-disable-next-line security/detect-object-injection -- guarded by
   // the own-property check above; `key` is a TOKEN_RE match, not a path.
   return MSP_TOKEN_RESOLVERS[key](msp);
 }
@@ -203,7 +202,6 @@ export function renderLegalBody(
     // lookups above are already safe (both demand `typeof === "string"`);
     // this was the one that only checked truthiness.
     const generic = Object.hasOwn(GENERIC_PUBLIC, key)
-      // eslint-disable-next-line security/detect-object-injection -- guarded above.
       ? GENERIC_PUBLIC[key]
       : undefined;
     if (generic) return generic;

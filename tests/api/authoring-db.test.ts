@@ -46,6 +46,8 @@ function request(
   });
 }
 
+import { DOCUMENT_KIND_LABELS, documentKindLabel } from "../../src/lib/legal/authoringRules";
+
 const params = (p: Record<string, string>) => ({ params: Promise.resolve(p) });
 
 before(async () => {
@@ -233,4 +235,133 @@ test("published versions are immutable; drafts are editable (lib level, what the
   assert.equal((await again.json()).alreadyPublished, true);
   const events = await prisma.webhookDelivery.findMany({ where: { eventType: "document.published" } });
   assert.equal(events.length, 1);
+});
+
+// ── Custom kinds (SHA-5946 / GH #48 Part B) ─────────────────────────────────
+//
+// The rules themselves are pure and tested in tests/legal/authoring.test.ts.
+// What these cover is the thing a unit test cannot: that the rules actually
+// run on BOTH doors into document creation, against a real database, and
+// that what lands in the row is the normalized kind.
+
+test("POST /documents stores a typed custom kind, normalized", async () => {
+  const created = await documentsRoute.POST(
+    request("POST", "/documents", {
+      body: { slug: "sow", title: "Statement of Work", kind: "Statement of Work" },
+    }),
+  );
+  assert.equal(created.status, 201);
+  // The serializer returns the STORED kind, which is the normalized one.
+  assert.equal((await created.json()).kind, "statement-of-work");
+  const row = await prisma.legalDocument.findUnique({ where: { slug: "sow" } });
+  assert.equal(row!.kind, "statement-of-work");
+  // And it reads back readably, which is what /documents and the API label.
+  assert.equal(documentKindLabel(row!.kind), "Statement of Work");
+});
+
+test("POST /documents refuses the literal `other` rather than storing it", async () => {
+  const res = await documentsRoute.POST(
+    request("POST", "/documents", { body: { slug: "other-doc", title: "Something", kind: "other" } }),
+  );
+  // 422, the status the spec already documents for a rule the handler
+  // refuses (400 is schema validation — `kind: "other"` is a legal string).
+  assert.equal(res.status, 422);
+  const body = await res.json();
+  assert.equal(body.error.code, "validation_failed");
+  assert.match(body.error.message, /"Other" is not a kind/);
+  // Nothing was written — the refusal is before the insert.
+  assert.equal(await prisma.legalDocument.findUnique({ where: { slug: "other-doc" } }), null);
+  // The acceptance line, asserted against the data: no row anywhere holds it.
+  assert.equal(await prisma.legalDocument.count({ where: { kind: "other" } }), 0);
+});
+
+test("a custom kind that names a known kind lands on that kind, through the API", async () => {
+  // `msa` is the exclusive kind, so this is the path that must not create a
+  // second master agreement under a second spelling.
+  const res = await documentsRoute.POST(
+    request("POST", "/documents", {
+      body: { slug: "msa-two", title: "Our MSA", kind: "Master Service Agreement" },
+    }),
+  );
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).kind, "msa");
+  const row = await prisma.legalDocument.findUnique({ where: { slug: "msa-two" } });
+  assert.equal(row!.kind, "msa");
+  assert.equal(authoring.isExclusiveKind(row!.kind), true);
+});
+
+test("createDocument is the seam: the /documents form's custom box normalizes identically", async () => {
+  // createDocumentAction's whole contribution is posting `customKind`
+  // alongside `kind`; the rules live below it, which is what makes the form
+  // and the API agree. Driven here exactly as the action drives it.
+  const viaForm = await authoring.createDocument({
+    slug: "nda",
+    title: "Mutual NDA",
+    kind: "other",
+    customKind: "Non-Disclosure Agreement",
+  });
+  assert.equal(viaForm.ok, true);
+  assert.equal(viaForm.ok && viaForm.document.kind, "non-disclosure-agreement");
+  assert.equal(viaForm.ok && viaForm.kindNote, null);
+
+  // The same typed name through the API door stores the same kind.
+  const viaApi = await documentsRoute.POST(
+    request("POST", "/documents", {
+      body: { slug: "nda-2", title: "Mutual NDA 2", kind: "Non-Disclosure Agreement" },
+    }),
+  );
+  assert.equal((await viaApi.json()).kind, "non-disclosure-agreement");
+
+  // Choosing Other and typing nothing is a question, NOT a silent MSA.
+  const empty = await authoring.createDocument({
+    slug: "blank-kind",
+    title: "No kind typed",
+    kind: "other",
+    customKind: "   ",
+  });
+  assert.equal(empty.ok, false);
+  assert.equal((empty as { reason: string }).reason, "invalid_input");
+  assert.equal(await prisma.legalDocument.findUnique({ where: { slug: "blank-kind" } }), null);
+
+  // The collision message is what the operator is shown.
+  const aliased = await authoring.createDocument({
+    slug: "msa-three",
+    title: "Another MSA",
+    kind: "other",
+    customKind: "master service agreement",
+  });
+  assert.equal(aliased.ok && aliased.document.kind, "msa");
+  assert.equal(aliased.ok && aliased.kindNote, "Created as the Master Service Agreement kind.");
+
+  // A custom value posted with a KNOWN kind selected is ignored — the no-JS
+  // path leaves the box visible and fillable on a plain MSA submit.
+  const ignored = await authoring.createDocument({
+    slug: "plain-msa",
+    title: "Plain MSA",
+    kind: "msa",
+    customKind: "Statement of Work",
+  });
+  assert.equal(ignored.ok && ignored.document.kind, "msa");
+});
+
+test("an in-use custom kind becomes offerable, and `other` never does", async () => {
+  // What /documents/new's Kind select reads: distinct kinds, minus the known
+  // ones, minus `other`. Asserted against the rows this file created.
+  const rows = await prisma.legalDocument.findMany({
+    distinct: ["kind"],
+    select: { kind: true },
+    orderBy: { kind: "asc" },
+  });
+  const known = Object.keys(DOCUMENT_KIND_LABELS);
+  const custom = rows
+    .map((r) => r.kind)
+    .filter((kind) => !known.includes(kind) && kind !== "other");
+  assert.ok(custom.includes("statement-of-work"), "a created custom kind must be offerable again");
+  assert.ok(custom.includes("non-disclosure-agreement"));
+  assert.ok(!custom.includes("other"));
+  assert.ok(!custom.includes("msa"), "a known kind is offered from the label table, not the data");
+  // Every offerable kind gets a readable label rather than a raw slug.
+  for (const kind of custom) {
+    assert.doesNotMatch(documentKindLabel(kind), /-/, `${kind} still reads as a slug`);
+  }
 });
