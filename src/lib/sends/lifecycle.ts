@@ -9,7 +9,13 @@
 // un-accept a signed agreement, which is a data-loss bug in the one table
 // that exists to be evidence.
 
-/** Every type that may appear in SendEvent.type (matches the schema comment). */
+/**
+ * Every type that may appear in SendEvent.type (matches the schema comment,
+ * asserted in tests/sends/lifecycle.test.ts).
+ *
+ * `reminder_sent` (SHA-5898 / GH #52) is the first member with NO status
+ * effect — see EVENT_STATUS below.
+ */
 export const SEND_EVENT_TYPES = [
   "created",
   "sent",
@@ -20,6 +26,7 @@ export const SEND_EVENT_TYPES = [
   "accepted",
   "declined",
   "bounced",
+  "reminder_sent",
 ] as const;
 
 export type SendEventType = (typeof SEND_EVENT_TYPES)[number];
@@ -91,13 +98,23 @@ const STATUS_RANK: Record<SendStatus, number> = {
 };
 
 /**
- * The status an event implies. `clicked` and `viewed` map onto `opened`:
- * both are strictly stronger evidence of a human reading it, but the status
- * vocabulary has no rung between opened and the terminal outcomes, and
- * inventing one here would put a value in the column that no other reader
- * of this schema expects.
+ * The status an event implies, or NULL when it implies none.
+ *
+ * `clicked` and `viewed` map onto `opened`: both are strictly stronger
+ * evidence of a human reading it, but the status vocabulary has no rung
+ * between opened and the terminal outcomes, and inventing one here would put
+ * a value in the column that no other reader of this schema expects.
+ *
+ * `reminder_sent` maps to NULL (SHA-5898 / GH #52), and the null is the whole
+ * point rather than a missing entry. A reminder is something WE did, not
+ * something the recipient did, so there is no rung for it: mapping it onto
+ * `sent` would make a nagged send read as freshly sent and would inflate the
+ * funnel's Sent count, and mapping it onto `created` would try to move the
+ * column backwards. A declared null is also why the type stays `Record<
+ * SendEventType, …>` rather than a partial map — a new event type still has
+ * to state its status effect, and "I forgot" cannot read as "no effect".
  */
-const EVENT_STATUS: Record<SendEventType, SendStatus> = {
+const EVENT_STATUS: Record<SendEventType, SendStatus | null> = {
   created: "created",
   sent: "sent",
   delivered: "delivered",
@@ -107,9 +124,11 @@ const EVENT_STATUS: Record<SendEventType, SendStatus> = {
   accepted: "accepted",
   declined: "declined",
   bounced: "bounced",
+  reminder_sent: null,
 };
 
-export function statusForEvent(type: SendEventType): SendStatus {
+/** The status this event implies, or null when it implies no change. */
+export function statusForEvent(type: SendEventType): SendStatus | null {
   return EVENT_STATUS[type];
 }
 
@@ -121,9 +140,15 @@ export function statusRank(status: string): number {
  * The status after `type` lands on a send currently at `current`. Never goes
  * backwards; an unrecognised stored status is treated as behind everything,
  * so a hand-edited row heals on the next event instead of freezing.
+ *
+ * An event with no status effect returns `current` UNCHANGED — identity, not
+ * a recomputation. That is what keeps `rollUpStatus` (the evidence rebuild
+ * path) and the AcceptanceRecord snapshot byte-identical whether or not a
+ * reminder sits in the trail.
  */
 export function advanceStatus(current: string, type: SendEventType): SendStatus {
   const next = statusForEvent(type);
+  if (next === null) return current as SendStatus;
   return statusRank(next) > statusRank(current) ? next : (current as SendStatus);
 }
 

@@ -2,11 +2,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
   SEND_EVENT_TYPES,
+  SEND_STATUSES,
   advanceStatus,
   firstEventTimes,
   funnelFor,
@@ -43,6 +46,108 @@ test("clicked and viewed fold onto opened — the status column has no rung for 
   assert.equal(statusForEvent("clicked"), "opened");
   assert.equal(statusForEvent("viewed"), "opened");
   assert.equal(rollUpStatus(trail("created", "sent", "viewed")), "opened");
+});
+
+// ── `reminder_sent` has NO status effect (SHA-5898 / GH #52) ───────────────
+//
+// The delicate half of the reminder lane. `Send.status` is a monotonic cache
+// of an append-only evidence log, and `rollUpStatus` is the REBUILD path the
+// acceptance snapshot uses — so a reminder landing in a trail must change
+// neither, or the same agreement rebuilds to a different status than it was
+// accepted at.
+
+test("reminder_sent declares no status, and advanceStatus returns the current one unchanged", () => {
+  assert.equal(statusForEvent("reminder_sent"), null);
+  // From every status in the vocabulary, including the terminal ones.
+  for (const status of SEND_STATUSES) {
+    assert.equal(
+      advanceStatus(status, "reminder_sent"),
+      status,
+      `a reminder must not move a send at ${status}`,
+    );
+  }
+  // And it does not heal or overwrite an unrecognised stored value either:
+  // identity means identity.
+  assert.equal(advanceStatus("nonsense", "reminder_sent"), "nonsense");
+});
+
+test("a trail with reminders rolls up IDENTICALLY to the same trail without them", () => {
+  // The evidence-rebuild property, stated as an equality rather than as a
+  // list of expected statuses: whatever the roll-up produces, reminders are
+  // invisible to it. Reminders are interleaved everywhere that matters —
+  // between sent and accepted, before sent, and after the terminal event.
+  const cases: string[][] = [
+    ["created", "sent", "accepted"],
+    ["created", "sent", "delivered", "opened", "accepted"],
+    ["created", "sent", "declined"],
+    ["created", "sent", "bounced"],
+    ["created", "sent"],
+    ["created"],
+  ];
+  for (const types of cases) {
+    const clean = rollUpStatus(trail(...types));
+    const nagged = rollUpStatus(
+      trail("reminder_sent", ...types.flatMap((t) => [t, "reminder_sent"])),
+    );
+    assert.equal(nagged, clean, `[${types.join(", ")}] must roll up the same with reminders in it`);
+  }
+  // Spelled out once for the case #52 names: a reminder between sent and
+  // accepted leaves the send accepted, not sent.
+  assert.equal(rollUpStatus(trail("created", "sent", "reminder_sent", "accepted")), "accepted");
+});
+
+test("reminder_sent is NOT a funnel rung and does not inflate the Sent count", () => {
+  // #52: a reminder is not a rung the recipient reached, and Part C adds a
+  // separate "Reminded" figure. It must also never be counted as a `sent`.
+  assert.equal(
+    (FUNNEL_STAGES as readonly string[]).includes("reminder_sent"),
+    false,
+    "reminder_sent must not be a funnel stage",
+  );
+  const funnel = funnelFor([
+    { events: trail("created", "sent", "reminder_sent", "reminder_sent", "delivered") },
+    // Reminded but, impossibly, never sent: still not counted as sent.
+    { events: trail("created", "reminder_sent") },
+  ]);
+  assert.equal(funnel.total, 2);
+  assert.equal(funnel.sent, 1, "two reminders on one send are not two sends, and not a send");
+  assert.equal(funnel.delivered, 1);
+  assert.equal(funnel.accepted, 0);
+});
+
+test("the SendEvent vocabulary matches prisma/schema.prisma's documented comment", () => {
+  // The two lists are mirrors of each other and nothing but a reader's
+  // discipline kept them in step before this (SHA-5898 found them already
+  // unasserted). The schema comment is what a person reads to learn what may
+  // be in the column; a type that exists in code and not there is a type
+  // nobody knows about.
+  const schema = readFileSync(
+    path.join(import.meta.dirname, "..", "..", "prisma", "schema.prisma"),
+    "utf8",
+  );
+  const model = /model SendEvent \{[\s\S]*?\n\}/.exec(schema);
+  assert.ok(model, "could not find model SendEvent in prisma/schema.prisma");
+  const documented = /type\s+String \/\/ ([a-z_|]+)/.exec(model[0]);
+  assert.ok(documented, "SendEvent.type must carry its vocabulary as a trailing comment");
+  assert.deepEqual(
+    documented[1].split("|"),
+    [...SEND_EVENT_TYPES],
+    "prisma/schema.prisma's SendEvent.type comment and SEND_EVENT_TYPES have drifted",
+  );
+
+  // The same mirror for the status column.
+  const send = /model Send \{[\s\S]*?\n\}/.exec(schema);
+  assert.ok(send, "could not find model Send in prisma/schema.prisma");
+  const statuses = /status\s+String\s+@default\("created"\) \/\/ ([a-z|]+)/.exec(send[0]);
+  assert.ok(statuses, "Send.status must carry its vocabulary as a trailing comment");
+  // Order differs between the two (the schema comment predates the rank
+  // order), so this is a set comparison — what matters is that neither list
+  // holds a value the other does not.
+  assert.deepEqual(
+    statuses[1].split("|").sort(),
+    [...SEND_STATUSES].sort(),
+    "prisma/schema.prisma's Send.status comment and SEND_STATUSES have drifted",
+  );
 });
 
 test("an unrecognised stored status heals on the next event instead of freezing", () => {

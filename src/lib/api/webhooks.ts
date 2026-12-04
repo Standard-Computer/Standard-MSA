@@ -26,7 +26,18 @@ type Db = Prisma.TransactionClient;
 
 // ── Event vocabulary ────────────────────────────────────────────────────────
 
-/** send.* mirrors SendEvent.type; document.published fires on API publishes. */
+/**
+ * send.* mirrors SendEvent.type; document.published fires on API publishes.
+ *
+ * `send.reminder_sent` (SHA-5898 / GH #52) is a send event like any other
+ * here, and like the event it mirrors it reports NO status change: a
+ * subscriber receiving it sees the send's `status` exactly as it was. It is
+ * also not a `send.sent` — a reminder is not a new send, and a PSA counting
+ * both would double-count every nagged agreement.
+ *
+ * Asserted to cover SEND_EVENT_TYPES in tests/api/webhook-events.test.ts, so
+ * a future send event type cannot reach the trail with no webhook to carry it.
+ */
 export const WEBHOOK_EVENT_TYPES = [
   "send.created",
   "send.sent",
@@ -37,6 +48,7 @@ export const WEBHOOK_EVENT_TYPES = [
   "send.accepted",
   "send.declined",
   "send.bounced",
+  "send.reminder_sent",
   "document.published",
 ] as const;
 

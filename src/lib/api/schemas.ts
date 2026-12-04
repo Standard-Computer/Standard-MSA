@@ -9,6 +9,7 @@
 // nothing else — gets an MSA out the door.
 
 import { z } from "zod";
+import { SEND_EVENT_TYPES } from "@/lib/sends/lifecycle";
 import { SEND_ORIGINS } from "@/lib/sends/origin";
 import { BULK_SKIP_CODES } from "@/lib/sends/selectionForm";
 import { API_SCOPES } from "./keys";
@@ -219,7 +220,16 @@ export const SendDeliveredSchema = SendSchema.extend({
 });
 
 export const SendEventSchema = z.object({
-  type: z.string(),
+  // Enumerated from the one vocabulary (SHA-5898): a caller reacting to this
+  // trail has to know `reminder_sent` exists and that it is not a `sent`.
+  type: z
+    .enum(SEND_EVENT_TYPES)
+    .describe(
+      "What happened. `clicked` and `viewed` are stronger evidence than `opened` and all " +
+        "three report as status `opened`. `reminder_sent` is a reminder WE sent: it changes " +
+        "the send's status not at all, it is not a second `sent`, and it does not count in " +
+        "any Sent figure.",
+    ),
   occurredAt: z.iso.datetime(),
   meta: z
     .record(z.string(), z.unknown())
