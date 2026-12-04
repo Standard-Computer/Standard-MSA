@@ -16,6 +16,14 @@
 // happy path would produce. `tests/sends/notices-db.test.ts` takes the same
 // stance for the same reason.
 //
+// The one state that failure cannot produce is a DELIVERED outbound row, and
+// SHA-5956's defect lives in it — so `deliveredUnprojectedSend` writes that
+// row by hand, in the shape `attemptDelivery`'s atomic commit leaves when the
+// projection that follows it never lands. It is a fixture rather than a drive
+// because no provider can be asked to accept a message and then have the
+// process die; what the arms drive is still the real page and the real
+// action.
+//
 // Every refusal arm is asserted TWICE over: the message the operator is
 // given, AND that no outbound row was written. A suite where every assertion
 // is "it did not happen" passes just as well against a product that does
@@ -89,6 +97,7 @@ let prisma: typeof import("../../src/lib/db").prisma;
 let sends: typeof import("../../src/lib/sends/sends");
 let sendNow: typeof import("../../src/lib/sends/sendNow");
 let selection: typeof import("../../src/lib/sends/selection");
+let filters: typeof import("../../src/lib/sends/filters");
 let selectionForm: typeof import("../../src/lib/sends/selectionForm");
 let sendsActions: typeof import("../../src/app/sends/actions");
 let sendNowPage: typeof import("../../src/app/sends/send-now/page");
@@ -231,6 +240,7 @@ before(async () => {
   sends = await import("../../src/lib/sends/sends");
   sendNow = await import("../../src/lib/sends/sendNow");
   selection = await import("../../src/lib/sends/selection");
+  filters = await import("../../src/lib/sends/filters");
   selectionForm = await import("../../src/lib/sends/selectionForm");
   sendsActions = await import("../../src/app/sends/actions");
   sendNowPage = await import("../../src/app/sends/send-now/page");
@@ -339,6 +349,46 @@ async function failedSend(email: string): Promise<number> {
       lastError: "550 mailbox unavailable",
     },
   });
+  return id;
+}
+
+/**
+ * A send whose email WAS DELIVERED and whose projection never landed — the
+ * SHA-5956 defect's state, built the way `attemptDelivery` leaves it.
+ *
+ * That function commits `status: "sent"` plus the outbound row's own
+ * EmailDeliveryEvent in ONE atomic update, and only then calls
+ * `projectSignalsForOutbound`, which never throws and swallows every error.
+ * So this fixture writes both halves of the atomic commit and NOTHING onto
+ * the send's trail: process death or a swallowed projection failure between
+ * the two leaves exactly this row behind, indefinitely.
+ */
+async function deliveredUnprojectedSend(email: string, status = "sent"): Promise<number> {
+  const id = await liveSend(email);
+  const outbound = await prisma.emailOutbound.create({
+    data: {
+      toAddress: email,
+      subject: "Master Services Agreement from Northwind Managed IT",
+      bodyText: "fixture",
+      kind: "send",
+      refJson: JSON.stringify({ sendId: id }),
+      status,
+      provider: "smtp",
+      providerMessageId: `fixture-${id}`,
+      attempts: 1,
+    },
+  });
+  await prisma.emailDeliveryEvent.create({
+    data: { outboundId: outbound.id, type: "sent", source: "app", occurredAt: new Date() },
+  });
+  // The state is only the defect's state if the trail is genuinely empty of
+  // it — otherwise rule 2a would catch the row and the arm would pass for the
+  // wrong reason.
+  assert.equal(
+    await prisma.sendEvent.count({ where: { sendId: id, type: "sent" } }),
+    0,
+    "the fixture must leave NO `sent` event on the send's trail",
+  );
   return id;
 }
 
@@ -568,6 +618,102 @@ test("one outbound row per eligible send, ZERO for every skipped one", async () 
   assert.equal(await outboundCount(signed), 0, "a signed send must not be mailed");
   assert.equal(await outboundCount(superseded), 0, "a superseded send must not be mailed");
   assert.equal(await outboundCount(queued), 1, "the in-flight send kept its one pending row");
+});
+
+test("a DELIVERED-but-unprojected send is not re-mailed, and is not healed either", async () => {
+  // SHA-5956, the blocking finding on this PR's first round. The row below
+  // was delivered to the customer; only the projection onto the send's trail
+  // is missing. Before the rule-2b fix the action re-mailed it, because rule
+  // 2a read the empty trail and rule 3 read only `queued`/`sending`.
+  const delivered = await deliveredUnprojectedSend("got-it-already@mail.example.test");
+  const eligible = await liveSend("needs-it@mail.example.test");
+
+  // First, that this really is the "Not sent" chip's own workflow — GH #51's
+  // Acceptance is "selecting the 'Not sent' filter, selecting all, and
+  // choosing Send now", and the chip is purely trail-backed.
+  const notSent = await prisma.send.findMany({
+    where: filters.SEND_FILTER_BY_KEY.notSent.where({ deliveryFailedIds: new Set<number>() }),
+    select: { id: true },
+  });
+  assert.ok(
+    notSent.some((row) => row.id === delivered),
+    "the defect's premise: the delivered row sits in the filter Send now is driven from",
+  );
+
+  const screen = await confirmScreen(ids(delivered, eligible));
+  assert.match(screen.text, /1 will be sent/);
+  assert.match(screen.text, /1 skipped \(already sent: 1\)/);
+  assert.match(screen.text, /got-it-already@mail\.example\.test — Skipped: already sent/);
+
+  const target = await post(ids(delivered, eligible));
+  assert.equal(message(target), "Sent 0 · skipped 1 · 1 failed.");
+  assert.equal(
+    await outboundCount(delivered),
+    1,
+    "the delivered send was MAILED A SECOND TIME — rule 2b is not biting",
+  );
+  assert.equal(await outboundCount(eligible), 1, "the eligible send still went");
+
+  // And the row is left exactly as it was found: closing this hole is a read,
+  // so nothing here writes the missing `sent` event. Healing the trail is
+  // projection.ts's job and is not a thing an action about to mail somebody
+  // should be inventing.
+  assert.equal(await prisma.sendEvent.count({ where: { sendId: delivered, type: "sent" } }), 0);
+});
+
+test("a COMPLAINED-but-unprojected send is not re-mailed either", async () => {
+  // Same state, reached through a complaint webhook: `recordEvent` stamps
+  // `complained` over `sent`, so a row whose projection was lost reads
+  // `complained` with an empty trail. The message still arrived — the
+  // recipient marked it spam — so re-mailing it is worse than the `sent`
+  // case, not better.
+  const complained = await deliveredUnprojectedSend("marked-spam@mail.example.test", "complained");
+  const target = await post(ids(complained));
+  assert.equal(
+    message(target),
+    "Sent 0 · skipped 1 — every selected send was skipped, so no email went out.",
+  );
+  assert.equal(await outboundCount(complained), 1, "a complaint is not an invitation to re-send");
+});
+
+test("the per-send re-read catches a delivery that lands MID-BATCH", async () => {
+  // The guard has to see a delivered row that appears after the confirm
+  // screen, not just one that was already there — a concurrent single-send,
+  // or the queue's own retry succeeding, does exactly this. Same shape as the
+  // `sending` claim arm below, but through rule 2b's fact.
+  const a = await liveSend("batch-a@mail.example.test");
+  const b = await liveSend("batch-b@mail.example.test");
+  const resolved = await selection.resolveSendSelection(
+    { mode: "ids", ids: [a, b] },
+    selectionForm.SEND_NOW_LIMIT,
+  );
+  assert.ok(resolved.ok);
+  const plan = await sendNow.planSendNow(resolved.sends);
+  assert.deepEqual(plan.map((row) => row.skip), [null, null], "both were eligible at confirm time");
+
+  const mailed: number[] = [];
+  const outcome = await sendNow.runSendNow(plan, async (send) => {
+    mailed.push(send.id);
+    if (mailed.length === 1) {
+      const other = send.id === a ? b : a;
+      // Delivered, unprojected — and no `sent` event, so only rule 2b can
+      // see it.
+      await prisma.emailOutbound.create({
+        data: {
+          toAddress: other === a ? "batch-a@mail.example.test" : "batch-b@mail.example.test",
+          subject: "concurrent delivery",
+          bodyText: "fixture",
+          kind: "send",
+          refJson: JSON.stringify({ sendId: other }),
+          status: "sent",
+        },
+      });
+    }
+    return { ok: true, send, outboundId: "fake-outbound-id" };
+  });
+
+  assert.equal(mailed.length, 1, "the send delivered mid-batch must not be dispatched");
+  assert.deepEqual(outcome, { sent: 1, failed: 0, skipped: 1 });
 });
 
 test("a second immediate run sends nothing further — the idempotency guard", async () => {

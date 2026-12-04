@@ -21,9 +21,10 @@
 // (filters.ts, read by integrators through the OpenAPI document) already says
 // what it hands over: "a row here may have an attempt already in flight:
 // anything acting over this set must re-check that before sending." The rules
-// below are that re-check, so they ask the two underlying facts directly —
-// "is there a `sent` event" and "is an outbound row pending" — rather than
-// the one combined answer the column renders.
+// below are that re-check, so they ask the underlying facts directly — "is
+// there a `sent` event", "is an outbound row delivered", "is an outbound row
+// pending" — rather than the one combined answer the column renders. There
+// are THREE of those facts and not two, which is the next section.
 //
 // ── Idempotency without a column ───────────────────────────────────────────
 //
@@ -36,21 +37,70 @@
 // not a stale page render is WHERE it is read: `recheckSendNow` runs
 // immediately before each dispatch, inside the loop, not once up front.
 //
-// The residual window is therefore the gap between that re-read and
-// `sendEmail`'s insert, which SQLite's single writer bounds to one statement
-// pair; two concurrent actions can still both pass the re-read inside it. A
-// column would narrow that window rather than close it (the claim write and
-// the insert are still two statements), so it is documented rather than paid
-// for — see the PR body.
+// ── Why rule 2 reads the outbound row AS WELL AS the trail ─────────────────
+//
+// Because an email that HAS gone out can leave no trace on the trail, and
+// durably (SHA-5956, found in review of SHA-5945). `attemptDelivery`
+// (email/queue.ts) commits `status: "sent"` and its EmailDeliveryEvent in one
+// atomic update, and only THEN calls `projectSignalsForOutbound` — which is
+// documented never to throw and swallows every error (`catch { return 0 }`,
+// projection.ts). So `status: "sent"` with no `sent` SendEvent is a reachable
+// resting state, not a race:
+//
+//   * the process dies between the provider's ack and the projection (this
+//     app's own deploy target restarts containers), or
+//   * the projection write fails and is swallowed.
+//
+// Nothing heals it until some reader happens to project, and neither the
+// confirm screen nor the list does. Worse, the row then sits in the "Not
+// sent" chip — `{ events: { none: { type: "sent" } } }`, purely trail-backed
+// — which is the exact filter GH #51's Acceptance drives Send now from, while
+// the Delivery column reads "Sent" off the outbound row. Reading only the
+// trail there means re-mailing a customer. So rule 2 asks BOTH facts, and the
+// two outbound reads below are widened to carry the delivered statuses up to
+// it (`CLAIMING_OUTBOUND_STATUSES`); `failed`/`bounced` stay excluded, which
+// is what keeps the failed-never-sent row — the one this card exists to mail
+// — eligible.
+//
+// ── The residual window that is left ───────────────────────────────────────
+//
+// What remains is the gap between the per-send re-read and `sendEmail`'s
+// insert, which SQLite's single writer bounds to one statement pair; two
+// concurrent actions can still both pass the re-read inside it. That window
+// is one statement pair wide and a column would narrow it rather than close
+// it (the claim write and the insert are still two statements), so it is
+// documented rather than paid for — see the PR body. It is NOT the state
+// above, which was not a race at all: that one persisted indefinitely and is
+// now closed.
 
 import { isEmailShape } from "@/lib/email/address";
 import { prisma } from "@/lib/db";
 import { SEND_EMAIL_KIND } from "./constants";
-import { PENDING_OUTBOUND_STATUSES, isPendingOutboundStatus } from "./deliveryState";
+import {
+  DELIVERED_OUTBOUND_STATUSES,
+  PENDING_OUTBOUND_STATUSES,
+  isDeliveredOutboundStatus,
+  isPendingOutboundStatus,
+} from "./deliveryState";
 import type { DispatchResult } from "./msaEmail";
 import { refSendId } from "./projection";
 import { bulkSkipReason, type BulkSkipReason, type SelectedSend } from "./selection";
 import { sendById, type SendWithTrail } from "./sends";
+
+/**
+ * The outbound statuses that make an existing row a CLAIM on a send, and so
+ * the ones the two queries below read: `sent`/`complained` for rule 2 (it has
+ * already gone out) and `queued`/`sending` for rule 3 (a copy is on its way).
+ *
+ * The statuses that are MISSING are the point — `failed` and `bounced` are
+ * not claims, they are the reason to send. Narrowing in SQL rather than
+ * loading every row and filtering in memory keeps the cost of the confirm
+ * screen flat in the size of the selection.
+ */
+const CLAIMING_OUTBOUND_STATUSES = [
+  ...DELIVERED_OUTBOUND_STATUSES,
+  ...PENDING_OUTBOUND_STATUSES,
+] as const;
 
 /** Rule 2: the recipient has already been told. */
 const ALREADY_SENT: BulkSkipReason = {
@@ -89,10 +139,16 @@ const NO_ADDRESS: BulkSkipReason = {
  *    and tested first so this function and the row chip can never disagree
  *    about a row both of them describe. `retiredAt` and `acceptance` are
  *    deliberately not re-derived here; `bulkSkipReason` owns them.
- * 2. a `sent` event exists. Read from the TRAIL, which is where every
- *    email-derived event lands (projection.ts owns the only writer), and not
- *    from `Send.status`, which folds clicked/viewed onto opened and would
- *    answer a different question.
+ * 2. it has already gone out — asked of BOTH facts behind that sentence,
+ *    because either one can be the only surviving record of it:
+ *    a. a `sent` event on the TRAIL, which is where every email-derived
+ *       event lands (projection.ts owns the only writer), and not
+ *       `Send.status`, which folds clicked/viewed onto opened and would
+ *       answer a different question; or
+ *    b. a DELIVERED outbound row (`sent`/`complained`) whose projection
+ *       never reached the trail. See the header: that state is durable, it
+ *       lands squarely in the "Not sent" chip this action is driven from,
+ *       and reading only (a) there re-mails a customer.
  * 3. an outbound row is PENDING. Not merged into rule 2 on purpose: rule 2 is
  *    "the recipient has it" and rule 3 is "a copy is on its way", which are
  *    different sentences to show an operator and different next actions
@@ -110,13 +166,23 @@ export function sendNowSkipReason(send: {
   /** `bulkSkipReason`'s verdict for this row, already computed. */
   skip: BulkSkipReason | null;
   email: string;
-  /** The send's event trail. Rule 2 asks it for a `sent`. */
+  /** The send's event trail. Rule 2a asks it for a `sent`. */
   events: readonly { type: string }[];
-  /** This send's outbound email rows. Rule 3 asks them for a pending one. */
+  /**
+   * This send's outbound email rows, narrowed to `CLAIMING_OUTBOUND_STATUSES`
+   * by the reads that produce them. Rule 2b asks them for a delivered one and
+   * rule 3 for a pending one.
+   */
   outbounds: readonly { status: string }[];
 }): BulkSkipReason | null {
   if (send.skip !== null) return send.skip;
   if (send.events.some((event) => event.type === "sent")) return ALREADY_SENT;
+  if (send.outbounds.some((outbound) => isDeliveredOutboundStatus(outbound.status))) {
+    // Delivered, but the trail never heard about it. Rule 2b — the state
+    // the header describes. Ahead of rule 3 because "the recipient has it"
+    // outranks "a copy is on its way" when a row is somehow both.
+    return ALREADY_SENT;
+  }
   if (send.outbounds.some((outbound) => isPendingOutboundStatus(outbound.status))) {
     return IN_FLIGHT;
   }
@@ -191,21 +257,21 @@ export function sendNowSummary(outcome: SendNowOutcome): { ok: boolean; message:
 }
 
 /**
- * The pending outbound rows for one send.
+ * The outbound rows that CLAIM one send — delivered or pending.
  *
  * `Send` has no relation to `EmailOutbound` — the join is `toAddress` plus
  * `refJson` as a JSON string (see `outboundsForSend`) — so the address
  * narrows it in SQL and `refSendId` finishes the join in memory. Narrowed to
- * the PENDING statuses because rule 3 asks exactly one question of these
- * rows: a failed row is not a reason to skip (it is the reason to send), and
- * a `sent` row is rule 2's question, which the trail answers.
+ * `CLAIMING_OUTBOUND_STATUSES` because that is the whole set of rows rules 2b
+ * and 3 can answer yes to: a failed row is not a reason to skip, it is the
+ * reason to send.
  */
-async function pendingOutboundsFor(send: SendWithTrail): Promise<{ status: string }[]> {
+async function claimingOutboundsFor(send: SendWithTrail): Promise<{ status: string }[]> {
   const rows = await prisma.emailOutbound.findMany({
     where: {
       kind: SEND_EMAIL_KIND,
       toAddress: send.recipient.email,
-      status: { in: [...PENDING_OUTBOUND_STATUSES] },
+      status: { in: [...CLAIMING_OUTBOUND_STATUSES] },
     },
     select: { refJson: true, status: true },
   });
@@ -217,10 +283,10 @@ async function pendingOutboundsFor(send: SendWithTrail): Promise<{ status: strin
  * — what the confirm screen shows, server-computed.
  *
  * TWO queries for the whole set, not two per row: the `sent` events and the
- * pending outbound rows are each read in one go and matched back by id. Both
- * are narrowed to the single fact its rule asks (see `pendingOutboundsFor`),
- * so this costs no event trail — a selection can span every page of a filter,
- * and loading each row's whole trail to answer two booleans would make the
+ * claiming outbound rows are each read in one go and matched back by id. Both
+ * are narrowed to the facts their rules ask (see `claimingOutboundsFor`), so
+ * this costs no event trail — a selection can span every page of a filter,
+ * and loading each row's whole trail to answer three booleans would make the
  * confirm screen cost more memory the more rows the operator selected.
  *
  * The verdict this produces is a PREVIEW, deliberately: it is what the
@@ -235,11 +301,11 @@ export async function planSendNow(sends: readonly SelectedSend[]): Promise<SendN
     where: { sendId: { in: ids }, type: "sent" },
     select: { sendId: true, type: true },
   });
-  const pending = await prisma.emailOutbound.findMany({
+  const claiming = await prisma.emailOutbound.findMany({
     where: {
       kind: SEND_EMAIL_KIND,
       toAddress: { in: sends.map((send) => send.email) },
-      status: { in: [...PENDING_OUTBOUND_STATUSES] },
+      status: { in: [...CLAIMING_OUTBOUND_STATUSES] },
     },
     select: { refJson: true, status: true },
   });
@@ -251,7 +317,7 @@ export async function planSendNow(sends: readonly SelectedSend[]): Promise<SendN
     else eventsById.set(event.sendId, [{ type: event.type }]);
   }
   const outboundsById = new Map<number, { status: string }[]>();
-  for (const row of pending) {
+  for (const row of claiming) {
     const id = refSendId(row.refJson);
     if (id === null) continue;
     const held = outboundsById.get(id);
@@ -274,7 +340,7 @@ export async function planSendNow(sends: readonly SelectedSend[]): Promise<SendN
  * The same four rules, re-asked of one send at the moment before it is
  * mailed. The idempotency guard — see the header.
  *
- * Reads the row's CURRENT trail and CURRENT pending outbound rows, so a send
+ * Reads the row's CURRENT trail and CURRENT claiming outbound rows, so a send
  * mailed by another operator, another tab, or an earlier row of this very
  * batch (the same recipient can hold two sends) is skipped rather than
  * double-mailed. Running this once up front instead would make the guard only
@@ -285,7 +351,7 @@ export async function recheckSendNow(send: SendWithTrail): Promise<BulkSkipReaso
     skip: bulkSkipReason(send),
     email: send.recipient.email,
     events: send.events,
-    outbounds: await pendingOutboundsFor(send),
+    outbounds: await claimingOutboundsFor(send),
   });
 }
 

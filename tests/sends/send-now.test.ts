@@ -21,7 +21,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { deliveryStateFor } from "../../src/lib/sends/deliveryState";
+import {
+  DELIVERED_OUTBOUND_STATUSES,
+  FAILED_OUTBOUND_STATUSES,
+  PENDING_OUTBOUND_STATUSES,
+  deliveryStateFor,
+} from "../../src/lib/sends/deliveryState";
 import {
   sendNowSkipReason,
   sendNowSummary,
@@ -72,6 +77,60 @@ test("a `sent` event skips as alreadySent, pointing at Resend", () => {
   const skip = sendNowSkipReason(candidate({ events: SENT }));
   assert.equal(skip?.code, "alreadySent");
   assert.match(skip?.title ?? "", /Resend/);
+});
+
+test("a DELIVERED outbound row with NO `sent` event skips as alreadySent", () => {
+  // SHA-5956, found in review of this PR. `attemptDelivery` commits the
+  // outbound row's `sent` status atomically and only THEN projects onto the
+  // trail, through a function that swallows every error — so "delivered, but
+  // the trail never heard" is a durable resting state. Reading only the trail
+  // here mails the customer a second copy, and the row is sitting in the "Not
+  // sent" chip that bulk Send now is driven from while it happens.
+  for (const status of DELIVERED_OUTBOUND_STATUSES) {
+    const skip = sendNowSkipReason(candidate({ events: CREATED, outbounds: [{ status }] }));
+    assert.equal(skip?.code, "alreadySent", `${status} means the recipient already has it`);
+    assert.match(skip?.title ?? "", /Resend/);
+  }
+
+  // The Delivery column already reads this row as "Sent" off the outbound
+  // row, so the two halves of the product now agree about it.
+  assert.equal(
+    deliveryStateFor({ events: CREATED }, [{ status: "sent", lastError: null }]).state,
+    "notSent",
+    "the COLUMN still reads the trail — which is exactly why eligibility cannot",
+  );
+
+  // And the widening stopped where it had to: a delivered row claims the
+  // send, a failed one does not.
+  for (const status of FAILED_OUTBOUND_STATUSES) {
+    assert.equal(
+      sendNowSkipReason(candidate({ events: CREATED, outbounds: [{ status }] })),
+      null,
+      `${status} must stay ELIGIBLE — it is the reason to send, not a claim`,
+    );
+  }
+  // A delivered row wins over a pending one: "they have it" outranks "a copy
+  // is on its way".
+  assert.equal(
+    sendNowSkipReason(candidate({ outbounds: [{ status: "queued" }, { status: "sent" }] }))?.code,
+    "alreadySent",
+  );
+});
+
+test("the three outbound status lists partition the vocabulary", () => {
+  // The claim `CLAIMING_OUTBOUND_STATUSES` rests on: every status an
+  // EmailOutbound row can hold is classified exactly once, so a seventh
+  // status cannot quietly land in none of them and read as "no claim, send
+  // it". The vocabulary is `prisma/schema.prisma`'s, documented on
+  // `OutboundSummary.status`.
+  const vocabulary = ["queued", "sending", "sent", "failed", "bounced", "complained"];
+  const classified = [
+    ...PENDING_OUTBOUND_STATUSES,
+    ...FAILED_OUTBOUND_STATUSES,
+    ...DELIVERED_OUTBOUND_STATUSES,
+  ];
+  assert.equal(new Set(classified).size, classified.length, "a status is in two lists");
+  assert.deepEqual([...classified].sort(), [...vocabulary].sort());
 });
 
 test("a PENDING outbound skips as inFlight — the double-click guard", () => {

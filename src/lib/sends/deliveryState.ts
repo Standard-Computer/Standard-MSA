@@ -42,12 +42,36 @@ export const FAILED_OUTBOUND_STATUSES = ["failed", "bounced"] as const;
 /** Outbound statuses that mean the email is still on its way out. */
 export const PENDING_OUTBOUND_STATUSES = ["queued", "sending"] as const;
 
+/**
+ * Outbound statuses that mean the provider ACCEPTED the message — it went to
+ * the recipient, whatever happened after that.
+ *
+ * `complained` belongs here for the same reason it is absent from
+ * FAILED_OUTBOUND_STATUSES above: a spam complaint means the message DID
+ * arrive. So these three lists partition the status vocabulary at the top of
+ * this file — pending, failed, delivered — with no status in two of them and
+ * none in none of them (asserted in tests/sends/send-now.test.ts).
+ *
+ * `deliveryStateFor` below does NOT read this list, and that is deliberate:
+ * its `sent` rung is the TRAIL, because the column has to agree with the
+ * "Sent" / "Not sent" chips, which filter the trail in SQL. This list answers
+ * the other question — "has an email for this send already gone out,
+ * whatever the trail says" — which is the one an action about to mail
+ * somebody has to ask, because the trail is a PROJECTION of these rows and
+ * can lag them or lose a write (see sendNow.ts).
+ */
+export const DELIVERED_OUTBOUND_STATUSES = ["sent", "complained"] as const;
+
 export function isFailedOutboundStatus(status: string): boolean {
   return (FAILED_OUTBOUND_STATUSES as readonly string[]).includes(status);
 }
 
 export function isPendingOutboundStatus(status: string): boolean {
   return (PENDING_OUTBOUND_STATUSES as readonly string[]).includes(status);
+}
+
+export function isDeliveredOutboundStatus(status: string): boolean {
+  return (DELIVERED_OUTBOUND_STATUSES as readonly string[]).includes(status);
 }
 
 export type DeliveryState = "failed" | "sent" | "queued" | "notSent";
