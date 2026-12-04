@@ -172,6 +172,35 @@ type FetchLike = (
 export interface StannpCallOptions {
   /** Injected in tests; defaults to the platform fetch. */
   readonly fetchImpl?: FetchLike;
+  /**
+   * Deadline for one attempt, in ms. Defaults to STANNP_TIMEOUT_MS and is
+   * CLAMPED to it, so this can only ever shorten the wait — a caller cannot
+   * use it to hold a server action open longer than the module's own bound.
+   *
+   * It exists because "the deadline fired" and "the connection failed" are
+   * different outcomes in this module, and the only honest way to test the
+   * first one is to let the real AbortController fire against a request that
+   * never answers. A fetch stub cannot produce that state: dispatching
+   * `abort` on a signal runs the listeners but leaves `signal.aborted` false,
+   * so a stub that fakes it exercises the network branch instead — measured,
+   * and the reason this parameter is here rather than a cleverer stub.
+   */
+  readonly timeoutMs?: number;
+}
+
+/**
+ * The deadline for one attempt: the module's bound, or less. Never more.
+ *
+ * Exported so the clamp is asserted as a pure function. The alternative —
+ * proving it through behaviour — means a test that waits out the real
+ * fifteen-second bound to show that an hour was not honoured.
+ */
+export function deadlineMs(options: StannpCallOptions): number {
+  const requested = options.timeoutMs;
+  if (requested === undefined || !Number.isFinite(requested) || requested <= 0) {
+    return STANNP_TIMEOUT_MS;
+  }
+  return Math.min(requested, STANNP_TIMEOUT_MS);
 }
 
 /**
@@ -207,9 +236,10 @@ async function attempt(
   init: { method: string; body?: string },
   key: string,
   fetchImpl: FetchLike,
+  timeout: number,
 ): Promise<Attempt> {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), STANNP_TIMEOUT_MS);
+  const timer = setTimeout(() => ac.abort(), timeout);
   try {
     const res = await fetchImpl(url, {
       method: init.method,
@@ -343,11 +373,12 @@ async function call(
   key: string,
   retries: number,
   fetchImpl: FetchLike,
+  timeout: number,
 ): Promise<{ readonly ok: true; readonly data: unknown } | StannpFailure> {
   const url = stannpUrl(path);
   let last: Attempt | null = null;
   for (let i = 0; i <= retries; i += 1) {
-    last = await attempt(url, init, key, fetchImpl);
+    last = await attempt(url, init, key, fetchImpl, timeout);
     if (last.kind === "response") return interpret(last.status, last.body, key);
   }
   const failed = last as Extract<Attempt, { kind: "network" | "timeout" }>;
@@ -356,7 +387,7 @@ async function call(
     kind: failed.kind,
     message: redact(
       failed.kind === "timeout"
-        ? `Stannp did not answer within ${Math.round(STANNP_TIMEOUT_MS / 1000)} seconds.`
+        ? `Stannp did not answer within ${Math.round(timeout / 1000)} seconds.`
         : `Stannp could not be reached: ${failed.detail}`,
       key,
     ),
@@ -382,6 +413,7 @@ export async function listTemplates(
     resolved.key,
     STANNP_READ_RETRIES,
     fetchImpl,
+    deadlineMs(options),
   );
   if (!outcome.ok) return outcome;
   const parsed = TEMPLATE_LIST.safeParse(outcome.data);
@@ -452,6 +484,7 @@ export async function createLetter(
     // Zero. Not STANNP_READ_RETRIES, not a default.
     0,
     fetchImpl,
+    deadlineMs(options),
   );
   if (!outcome.ok) {
     // A create that never got an answer is an UNKNOWN outcome, not a failure:
@@ -490,6 +523,7 @@ export async function getLetter(
     resolved.key,
     STANNP_READ_RETRIES,
     fetchImpl,
+    deadlineMs(options),
   );
   if (!outcome.ok) return outcome;
   const parsed = LETTER.safeParse(outcome.data);

@@ -67,10 +67,18 @@ export default async function SnailMailSettingsPage({
   const stored = (await listStoredIntegrationCredentials()).find((row) => row.slug === "stannp");
   const unreadable = (await unreadableIntegrationCredentials()).has("stannp");
   const envSet = integrationEnvSet("stannp");
-  // "Configured" is about whether a CALL can be made, so an unreadable stored
-  // row is NOT configured — it fails closed (src/lib/secrets/integration.ts)
-  // and must not read as working on the screen that would have to fix it.
-  const configured = (stored !== undefined && !unreadable) || envSet;
+  // "Configured" is about whether a CALL can be made, so this has to agree
+  // with resolveIntegrationKey() exactly — and that FAILS CLOSED on an
+  // unreadable stored row, before it ever consults the env fallback.
+  //
+  // So `unreadable` short-circuits everything, including `envSet`. Writing
+  // this as `(stored && !unreadable) || envSet` is wrong in the one state
+  // that matters: a stored row this instance cannot decrypt, on an instance
+  // that also has STANNP_API_KEY set, would report CONFIGURED on screen while
+  // every Stannp call failed closed — the screen disagreeing with the
+  // resolver about whether the integration works, which is SHA-5828's defect
+  // wearing different clothes. tests/snailmail/screen-db.test.ts pins it.
+  const configured = unreadable ? false : stored !== undefined || envSet;
 
   const presence = describeCredentialPresence({
     ...(stored === undefined ? {} : { stored: { last4: stored.last4, savedAt: stored.savedAt } }),
