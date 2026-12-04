@@ -5,9 +5,11 @@ import {
   TOKEN_GROUP_LABELS,
   TOKEN_GROUP_ORDER,
   TOKEN_RESOLUTION_ORDER,
+  tokenResolutionState,
   tokensInGroup,
   tokensUsedIn,
   type TokenEntry,
+  type TokenResolutionState,
 } from "@/lib/legal/tokenCatalog";
 
 // The {{variable}} reference panel (SHA-5946 / GH #48 Part A).
@@ -40,18 +42,18 @@ function StatusChip({ entry }: { entry: TokenEntry }) {
   );
 }
 
-/** How a token used in the current body is resolving, for the draft editor. */
-type UsedState = "identity" | "default" | "unset";
-
-const USED_STATE_LABEL: Record<UsedState, string> = {
+/** The wording for each layer `tokenResolutionState` reports. */
+const USED_STATE_LABEL: Record<TokenResolutionState, string> = {
   identity: "fills from your identity",
   default: "default set in this draft",
+  generic: "generic wording publicly, the recipient on a send",
   unset: "renders a visible blank",
 };
 
-const USED_STATE_CLASS: Record<UsedState, string> = {
+const USED_STATE_CLASS: Record<TokenResolutionState, string> = {
   identity: "border-green-300 bg-green-50 text-green-800",
   default: "border-blue-300 bg-blue-50 text-blue-800",
+  generic: "border-slate-300 bg-slate-50 text-slate-900",
   unset: "border-amber-300 bg-amber-50 text-amber-800",
 };
 
@@ -146,7 +148,17 @@ function HowToUse() {
  * variables" warning come from, so this list cannot disagree with them: a
  * token the renderer left as `[unset: …]` is unset here too.
  */
-function UsedInBody({ body, unresolved }: { body: string; unresolved: readonly string[] }) {
+function UsedInBody({
+  body,
+  unresolved,
+  mspFilled,
+  defaults,
+}: {
+  body: string;
+  unresolved: readonly string[];
+  mspFilled: readonly string[];
+  defaults: Readonly<Record<string, string>>;
+}) {
   const used = tokensUsedIn(body);
   if (used.length === 0) {
     return (
@@ -157,16 +169,11 @@ function UsedInBody({ body, unresolved }: { body: string; unresolved: readonly s
       </p>
     );
   }
-  const unresolvedSet = new Set(unresolved);
-  const defaultsBox = new Set(
-    tokensInGroup("template-defaults").map((entry) => entry.name),
-  );
-  const stateOf = (name: string): UsedState => {
-    if (unresolvedSet.has(name)) return "unset";
-    // Resolved, so it came from the identity or from a default. The
-    // template-defaults group is the vocabulary the defaults box owns.
-    return defaultsBox.has(name) ? "default" : "identity";
-  };
+  // The layer each token resolves from, computed by the catalog in
+  // renderLegalBody's own order — which is what makes this list agree with
+  // the preview beside it rather than guessing alongside it.
+  const stateOf = (name: string): TokenResolutionState =>
+    tokenResolutionState(name, { unresolved, mspFilled, defaults });
   return (
     <div>
       <p className="text-sm text-slate-900">
@@ -195,11 +202,17 @@ export function VariableReference({
   body,
   /** The tokens the renderer left as `[unset: …]`, from the same render. */
   unresolved = [],
+  /** MSP tokens this install's identity fills (mspTokensFilledBy). */
+  mspFilled = [],
+  /** This version's variable defaults, as the renderer parsed them. */
+  defaults = {},
   /** Collapsed by default on the draft editor, where the body is the subject. */
   collapsed = false,
 }: {
   body?: string;
   unresolved?: readonly string[];
+  mspFilled?: readonly string[];
+  defaults?: Readonly<Record<string, string>>;
   collapsed?: boolean;
 }) {
   const groups = TOKEN_GROUP_ORDER.map((group) => ({
@@ -239,7 +252,12 @@ export function VariableReference({
 
       {body === undefined ? null : (
         <div className="mt-4 rounded-lg border border-slate-200 p-4">
-          <UsedInBody body={body} unresolved={unresolved} />
+          <UsedInBody
+            body={body}
+            unresolved={unresolved}
+            mspFilled={mspFilled}
+            defaults={defaults}
+          />
         </div>
       )}
 

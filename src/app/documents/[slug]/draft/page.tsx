@@ -9,6 +9,7 @@ import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { embedCss, renderEmbedBody } from "@/lib/legal/embedDocument";
 import { legalSettings } from "@/lib/legal/settings";
 import { TEMPLATE_DISCLAIMER } from "@/lib/legal/templates";
+import { mspTokensFilledBy } from "@/lib/legal/tokenCatalog";
 import { parseVersionDefaults, renderLegalBody } from "@/lib/legal/variables";
 import { requireOperator } from "@/lib/auth/page";
 import { publishDraftAction, saveDraftAction } from "../../actions";
@@ -204,7 +205,16 @@ export default async function DraftEditorPage({
           this page are the same measurement — they cannot disagree.
           Collapsed, because the editor is this screen's subject. */}
       <div className="mt-10 border-t border-slate-200 pt-8">
-        <VariableReference body={draft.bodyMarkdown} unresolved={unresolved} collapsed />
+        <VariableReference
+          body={draft.bodyMarkdown}
+          unresolved={unresolved}
+          // The same MspValues and defaults the preview above was rendered
+          // from, so the per-token states are that render's own layers and
+          // not a second guess at them.
+          mspFilled={mspTokensFilledBy(mspValuesFrom(identity, deployBase))}
+          defaults={defaults}
+          collapsed
+        />
       </div>
     </main>
   );

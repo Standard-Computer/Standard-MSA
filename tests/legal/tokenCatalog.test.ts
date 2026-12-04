@@ -18,7 +18,9 @@ import {
   allDerivedTokenNames,
   catalogTokenNames,
   derivedTokenNames,
+  mspTokensFilledBy,
   notCapturedTokenNames,
+  tokenResolutionState,
   tokenEntry,
   tokensInGroup,
   tokensUsedIn,
@@ -300,4 +302,121 @@ test("a starter's shipped defaults are tokens its own body actually uses", () =>
       `${template.slug} ships defaults for tokens its body does not use: ${unused.join(", ")}`,
     );
   }
+});
+
+// ── The draft editor's per-token states (GH #48 §A5) ───────────────────────
+
+test("mspTokensFilledBy asks the resolvers, including the one fallback", () => {
+  assert.deepEqual(mspTokensFilledBy(IDENTITY).sort(), Object.keys(MSP_TOKEN_RESOLVERS).sort());
+
+  // A bare install: only the trading name is set. msp_legal_name counts as
+  // filled because its resolver falls back to it — which is why this is
+  // asked of the resolvers rather than inferred from the fields.
+  const bare: MspValues = {
+    mspName: "Northwind IT",
+    mspLegalName: null,
+    mspAddress: null,
+    mspOwnerName: null,
+    mspEmail: null,
+    mspPhone: null,
+    mspSupportEmail: null,
+    mspSupportHours: null,
+    mspLegalUrl: null,
+    mspWebsite: null,
+    venue: null,
+  };
+  assert.deepEqual(mspTokensFilledBy(bare).sort(), ["msp_legal_name", "msp_name"]);
+  // An empty trading name fills nothing — `|| null` in the resolver.
+  assert.deepEqual(mspTokensFilledBy({ ...bare, mspName: "" }), []);
+});
+
+test("every reported token state is the layer the renderer really used", () => {
+  // The property: for one body and one set of inputs, what the panel SAYS
+  // about each token must match what renderLegalBody DID with it. Measured
+  // by rendering the token on its own and comparing against each layer's
+  // value, so a reordered check in tokenResolutionState reds here.
+  const bare: MspValues = {
+    mspName: "Northwind IT",
+    mspLegalName: null,
+    mspAddress: null,
+    mspOwnerName: null,
+    mspEmail: null,
+    mspPhone: null,
+    mspSupportEmail: null,
+    mspSupportHours: null,
+    mspLegalUrl: null,
+    mspWebsite: null,
+    venue: null,
+  };
+  const defaults = { cure_period_days: "30", msp_address: "A default address", blank_one: "  " };
+  const body =
+    "{{msp_name}} {{msp_address}} {{msp_support_email}} {{client_legal_name}} " +
+    "{{accepted_date}} {{cure_period_days}} {{signer_title}} {{blank_one}} {{totally_unknown}}";
+  const rendered = renderLegalBody(body, "public", bare, defaults);
+  const unresolved = [...new Set([...rendered.matchAll(/\[unset: ([a-z0-9_]+)\]/g)].map((m) => m[1]))];
+  const mspFilled = mspTokensFilledBy(bare);
+  const context = { unresolved, mspFilled, defaults };
+
+  for (const name of tokensUsedIn(body)) {
+    const state = tokenResolutionState(name, context);
+    const one = renderLegalBody(`{{${name}}}`, "public", bare, defaults);
+    switch (state) {
+      case "unset":
+        assert.equal(one, `[unset: ${name}]`, `${name} reported unset but rendered "${one}"`);
+        break;
+      case "identity":
+        assert.equal(
+          one,
+          MSP_TOKEN_RESOLVERS[name](bare),
+          `${name} reported identity but did not render the identity value`,
+        );
+        break;
+      case "default":
+        assert.equal(
+          one,
+          defaults[name as keyof typeof defaults],
+          `${name} reported default but did not render the default`,
+        );
+        break;
+      case "generic":
+        assert.equal(
+          one,
+          GENERIC_PUBLIC[name],
+          `${name} reported generic but did not render the generic wording`,
+        );
+        break;
+    }
+  }
+
+  // And the states are the ones an operator should see, named.
+  assert.equal(tokenResolutionState("msp_name", context), "identity");
+  // msp_address is blank in the identity AND has a default: the default wins,
+  // because an MSP token is not automatically identity-filled.
+  assert.equal(tokenResolutionState("msp_address", context), "default");
+  assert.equal(tokenResolutionState("cure_period_days", context), "default");
+  // A client/date token resolves, but NOT from the identity — reporting it
+  // as identity-filled would send an operator to Settings for nothing.
+  assert.equal(tokenResolutionState("client_legal_name", context), "generic");
+  assert.equal(tokenResolutionState("accepted_date", context), "generic");
+  assert.equal(tokenResolutionState("signer_title", context), "generic");
+  // No value anywhere, and a whitespace-only default is not a value.
+  assert.equal(tokenResolutionState("msp_support_email", context), "unset");
+  assert.equal(tokenResolutionState("totally_unknown", context), "unset");
+  assert.equal(tokenResolutionState("blank_one", context), "unset");
+
+  // A filled MSP value beats a default for the SAME token — the renderer's
+  // order, asserted in the polarity the previous case cannot reach.
+  const withAddress = { ...bare, mspAddress: "100 Harbor Street" };
+  assert.equal(
+    tokenResolutionState("msp_address", {
+      unresolved: [],
+      mspFilled: mspTokensFilledBy(withAddress),
+      defaults,
+    }),
+    "identity",
+  );
+  assert.equal(renderLegalBody("{{msp_address}}", "public", withAddress, defaults), "100 Harbor Street");
+
+  // An Object prototype key is not a default.
+  assert.equal(tokenResolutionState("constructor", { unresolved: ["constructor"], mspFilled, defaults }), "unset");
 });

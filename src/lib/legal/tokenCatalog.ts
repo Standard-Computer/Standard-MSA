@@ -29,7 +29,7 @@
 import { acceptanceMergeVars, recipientMergeVars } from "../sends/merge";
 import type { RecipientInput } from "../sends/fields";
 import { STARTER_TEMPLATES } from "./templates";
-import { GENERIC_PUBLIC, MSP_TOKEN_RESOLVERS } from "./variables";
+import { GENERIC_PUBLIC, MSP_TOKEN_RESOLVERS, type MspValues } from "./variables";
 
 export type TokenGroup = "msp" | "client" | "dates" | "template-defaults";
 
@@ -521,4 +521,62 @@ export function tokensUsedIn(body: string): string[] {
 /** A catalog entry by name, or null for a token nothing describes. */
 export function tokenEntry(name: string): TokenEntry | null {
   return TOKEN_CATALOG.find((entry) => entry.name === name.toLowerCase()) ?? null;
+}
+
+/**
+ * The MSP tokens THIS install's identity actually fills.
+ *
+ * Asked of the resolvers rather than inferred from which fields look set, so
+ * the answer includes msp_legal_name's fallback and excludes the tokens whose
+ * resolvers deliberately have none. The draft editor needs this to say which
+ * layer a token in the body is resolving from: being an MSP token is not the
+ * same as being a FILLED MSP token, and an MSP token left blank in Settings
+ * falls through to the version default like any other.
+ */
+export function mspTokensFilledBy(msp: MspValues): string[] {
+  return Object.entries(MSP_TOKEN_RESOLVERS)
+    .filter(([, resolve]) => {
+      const value = resolve(msp);
+      return typeof value === "string" && value !== "";
+    })
+    .map(([name]) => name);
+}
+
+/**
+ * Which LAYER a token in a body is resolving from, named for an operator.
+ *
+ * Four answers, not three: "it resolved" is not the same as "it resolved
+ * from your identity". {{client_legal_name}} and {{accepted_date}} resolve
+ * perfectly well and have nothing to do with the identity screen — they read
+ * as generic wording until a send fills them — so calling them
+ * identity-filled would send an operator to Settings to fix what is not
+ * broken.
+ *
+ * Here rather than in the panel component so it can be held to
+ * `renderLegalBody`'s real output by a test
+ * (tests/legal/tokenCatalog.test.ts). The checks are in the renderer's own
+ * order, which is the property that test asserts.
+ */
+export type TokenResolutionState = "identity" | "default" | "generic" | "unset";
+
+export function tokenResolutionState(
+  name: string,
+  context: {
+    /** Tokens the render left as `[unset: …]`. */
+    unresolved: readonly string[];
+    /** MSP tokens this identity fills (`mspTokensFilledBy`). */
+    mspFilled: readonly string[];
+    /** This version's parsed variable defaults. */
+    defaults: Readonly<Record<string, string>>;
+  },
+): TokenResolutionState {
+  if (context.unresolved.includes(name)) return "unset";
+  // An MSP value beats a version default, so a FILLED MSP token reports the
+  // identity even when the defaults box also names it.
+  if (context.mspFilled.includes(name)) return "identity";
+  const fromDefaults = Object.hasOwn(context.defaults, name)
+    ? context.defaults[name]
+    : undefined;
+  if (typeof fromDefaults === "string" && fromDefaults.trim() !== "") return "default";
+  return "generic";
 }
