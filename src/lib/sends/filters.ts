@@ -53,6 +53,15 @@ export type FilterableSend = {
   events: readonly { type: string }[];
   acceptance: object | null;
   documentVersion: { document: { retiredAt: Date | null } };
+  /**
+   * Null = reminders are off for this send (SHA-5999 / GH #52 §4).
+   *
+   * A COLUMN, which is why the reminder chips are the only two here that are
+   * not derived from the trail: "are reminders on for this send" is an
+   * operator's own per-send setting, not something that happened to it. The
+   * header's rule still holds — nothing is read off `Send.status`.
+   */
+  reminderEnabledAt: Date | null;
 };
 
 /**
@@ -82,6 +91,8 @@ export const SEND_FILTER_KEYS = [
   "signed",
   "declined",
   "superseded",
+  "remindersOn",
+  "remindersOff",
 ] as const;
 
 export type SendFilterKey = (typeof SEND_FILTER_KEYS)[number];
@@ -210,6 +221,32 @@ export const SEND_FILTERS: readonly SendFilter[] = [
       ],
     }),
   },
+  // #52 §4's "Reminders on / off filter", which #50 left as a placeholder.
+  // Both polarities are chips with counts, like Not sent / Sent, because the
+  // operator's two questions are symmetrical: "who am I nagging" and "who did
+  // I forget to turn this on for".
+  //
+  // The predicate reads the COLUMN and nothing else — not the policy's master
+  // switch. A chip that went empty the moment reminders were switched off
+  // would hide the very set an operator switching them back on needs to
+  // check; what the master switch does is suppress SENDING, and the row's own
+  // indicator says so per row.
+  {
+    key: "remindersOn",
+    label: "Reminders on",
+    tooltip:
+      "Reminders are turned on for this send, so the scheduler will nag the recipient on each day in the Reminder schedule until they click or sign — whichever the stop rule says. This is the per-send setting only: if the master switch under Reminders is off, nothing is sent for any send and each row's indicator says so.",
+    predicate: (send) => send.reminderEnabledAt !== null,
+    where: () => ({ reminderEnabledAt: { not: null } }),
+  },
+  {
+    key: "remindersOff",
+    label: "Reminders off",
+    tooltip:
+      "Reminders are not turned on for this send, so it is nagged about nothing. This is the default for every send created before reminders existed and for every send created while “Also turn reminders on for sends created from now on” is unchecked. Turning them on later resumes the full schedule — nothing has been spent.",
+    predicate: (send) => send.reminderEnabledAt === null,
+    where: () => ({ reminderEnabledAt: null }),
+  },
 ];
 
 export const SEND_FILTER_BY_KEY: Record<SendFilterKey, SendFilter> = Object.fromEntries(
@@ -295,6 +332,13 @@ const FILTER_PARAM_POLARITY: Record<string, { onTrue: SendFilterKey | null; onFa
   signed: { onTrue: "signed", onFalse: "notSigned" },
   declined: { onTrue: "declined", onFalse: null },
   superseded: { onTrue: "superseded", onFalse: null },
+  // Both polarities of one question, under one param name as well as two, the
+  // way `notSent`/`sent` are: `reminders=false` is the natural API spelling of
+  // "Reminders off", and an integration should not have to learn which of two
+  // key names this install happens to call the negative one.
+  reminders: { onTrue: "remindersOn", onFalse: "remindersOff" },
+  remindersOn: { onTrue: "remindersOn", onFalse: "remindersOff" },
+  remindersOff: { onTrue: "remindersOff", onFalse: "remindersOn" },
 };
 
 /** Every query-parameter name a filter may be expressed under. */

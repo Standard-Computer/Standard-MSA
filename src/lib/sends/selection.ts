@@ -214,6 +214,8 @@ export const BULK_SKIP_CODE_NAME: Record<BulkSkipReason["code"], string> = {
   alreadySent: "already sent",
   inFlight: "already queued",
   noAddress: "no usable address",
+  notSent: "not sent yet",
+  declined: "declined",
 };
 
 /**

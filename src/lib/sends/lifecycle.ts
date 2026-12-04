@@ -237,6 +237,53 @@ export function funnelFor(sends: readonly { events: readonly { type: string }[] 
   return funnel;
 }
 
+// ── Reminded (SHA-5898 / GH #52) ────────────────────────────────────────────
+//
+// #52 asks for reminders to "count in the funnel as a separate 'Reminded'
+// figure, not as `Sent`". Both halves of that sentence are load-bearing and
+// they pull in opposite directions, which is why this is a pair of plain
+// functions beside the funnel rather than a ninth entry in FUNNEL_STAGES:
+//
+//   - NOT as `Sent` is why `reminder_sent` is absent from FUNNEL_STAGES and
+//     maps to a null status above. A nag is something WE did; counting it as
+//     a rung would inflate Sent and make a nagged send read as fresh. Both
+//     pins for that absence live in ONE file: the null status at
+//     tests/sends/lifecycle.test.ts:63, the FUNNEL_STAGES absence at :106.
+//     Trim that file and this property has no guard left — do not read this
+//     comment as redundant coverage. (An earlier revision of it also named
+//     tests/sends/reminder-stop-db.test.ts. That file pins `reminder_stopped`,
+//     a different event type, and contains no occurrence of `reminder_sent`.)
+//   - SEPARATE figure is this. The rungs answer "how far did the recipient
+//     get", under a heading that says `Stages reached`; a reminder is not a
+//     stage anybody reached, so it cannot be rendered by that loop without
+//     making the heading false. It gets its own figure, counted the same way
+//     the rungs are so the two can sit next to each other and be compared.
+//
+// Counted from the trail, never from a column: `reminder_sent` moves no
+// status, so the only record that a send was ever nagged IS the event log.
+
+/** How many reminders went to one send. Each `reminder_sent` is one email. */
+export function reminderCountFor(send: { events: readonly { type: string }[] }): number {
+  return send.events.filter((event) => event.type === "reminder_sent").length;
+}
+
+/**
+ * How many of these sends have been reminded at least once.
+ *
+ * At most once per send, which is the rule `funnelFor` uses for its rungs —
+ * three reminders to one recipient are one reminded send, not three, so this
+ * figure is comparable with the `Sent` beside it instead of being a tally of
+ * emails that could exceed the page size and read as a bug.
+ */
+export function remindedSendCount(
+  sends: readonly { events: readonly { type: string }[] }[],
+): number {
+  return sends.filter((send) => reminderCountFor(send) > 0).length;
+}
+
+/** The label for the separate Reminded figure, beside FUNNEL_LABEL's rungs. */
+export const REMINDED_LABEL = "Reminded";
+
 // ── Per-recipient trail columns (SHA-4504 / GH #21) ─────────────────────────
 //
 // The status column cannot show "clicked" — clicked and viewed fold onto

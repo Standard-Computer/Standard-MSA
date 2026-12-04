@@ -5,6 +5,7 @@ import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
   FUNNEL_LABEL,
+  REMINDED_LABEL,
   firstEventTimes,
   outcomeEntries,
   readSeconds,
@@ -24,12 +25,16 @@ import {
   toggleSendFilter,
 } from "@/lib/sends/filters";
 import {
+  countEligibleForReminders,
   countNoSendRecipients,
   countSendsForScope,
   documentsWithSends,
   loadNoSendList,
   loadSendList,
 } from "@/lib/sends/list";
+import { ELIGIBLE_REMINDER_FILTERS } from "@/lib/sends/reminders/enableFor";
+import type { ReminderTone } from "@/lib/sends/reminders/indicator";
+import { reminderPolicy } from "@/lib/sends/reminders/policy";
 import {
   NO_SEND_STATUS_LABEL,
   NO_SEND_STATUS_TITLE,
@@ -48,6 +53,10 @@ import {
   COPY_EMAILS_PATH,
   COPY_NO_SEND_EMAILS_PATH,
   PREVIEW_ONE_PATH,
+  REMINDER_MODE_PARAM,
+  REMINDER_RETURN_PARAM,
+  REMINDERS_ENABLE_PATH,
+  REMINDERS_PANEL_PATH,
   SELECT_ALL_MATCHING_PARAM,
   SELECT_PAGE_MARKER,
   SELECTED_ID_PARAM,
@@ -55,6 +64,7 @@ import {
 } from "@/lib/sends/selectionForm";
 import { isVoidedLink } from "@/lib/sends/superseded";
 import { requireOperator } from "@/lib/auth/page";
+import { setReminderMasterAction } from "./reminders/actions";
 
 // Operator screen: the send funnel per recipient (SHA-2959), filtered,
 // counted and paged in SQL (SHA-5893 / GH #50).
@@ -137,9 +147,19 @@ export const dynamic = "force-dynamic";
  */
 const STICKY_CELL = "sticky left-0 z-10 bg-white shadow-[1px_0_0_0_#e2e8f0]";
 
-function FunnelRow({ funnel }: { funnel: Funnel }) {
+/**
+ * The rungs, plus #52's separate Reminded figure.
+ *
+ * Reminded is rendered after the loop and divided off from it, not added to
+ * FUNNEL_STAGES: every rung above it is a stage the RECIPIENT reached, which
+ * is what the heading promises, and a reminder is something the operator's
+ * own scheduler did. Kept in the same `dl` so it is legible as part of the
+ * same summary, and given the count's own wording so nobody reads it as a
+ * ninth rung of the journey.
+ */
+function FunnelRow({ funnel, reminded }: { funnel: Funnel; reminded: number }) {
   return (
-    <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+    <dl className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
       {FUNNEL_STAGES.map((stage) => (
         <div key={stage} className="flex gap-1">
           <dt className="text-slate-500">{FUNNEL_LABEL[stage]}</dt>
@@ -148,6 +168,15 @@ function FunnelRow({ funnel }: { funnel: Funnel }) {
           </dd>
         </div>
       ))}
+      <div
+        className="flex gap-1 border-l border-slate-200 pl-5"
+        title="Sends on this page that have had at least one reminder. Counted separately from the stages above: a reminder is something this install sent, not a step the recipient took, so it is never part of Sent."
+      >
+        <dt className="text-slate-500">{REMINDED_LABEL}</dt>
+        <dd className={reminded > 0 ? "font-medium text-slate-900" : "text-slate-400"}>
+          {reminded}
+        </dd>
+      </div>
     </dl>
   );
 }
@@ -177,6 +206,23 @@ const DELIVERY_CLASS: Record<DeliveryState, string> = {
   notSent: "text-amber-700",
   queued: "text-amber-700",
   sent: "text-slate-700",
+};
+
+/**
+ * The Reminders cell's ink (SHA-5999 / GH #52 §4).
+ *
+ * Deliberately NOT the amber/red grammar the Delivery and Status columns use:
+ * nothing in this column is a problem. "Reminders off" is the default for
+ * every send that existed before this feature, and "Stopped" is the feature
+ * working — the recipient read their agreement, which is the outcome the
+ * whole stop rule exists to detect. So "on" takes the one colour that means
+ * something is actively happening, and the other two are ordinary body text,
+ * with the slate-500 tier for the state that is merely absent.
+ */
+const REMINDER_CLASS: Record<ReminderTone, string> = {
+  on: "text-green-700",
+  off: "text-slate-500",
+  stopped: "text-slate-700",
 };
 
 /** UTC timestamp to the minute, same shape as the Created column has always used. */
@@ -242,15 +288,34 @@ export default async function SendsPage({
   // because the tab has to say how many rows are waiting on the other side.
   // That number is what tells an operator the "No send yet" list exists at
   // all, which is the half of Sean's complaint a silent tab would not fix.
-  const [list, noSendList, sendScopeTotal, noSendTotal, candidates, documents] =
-    await Promise.all([
-      subject === "sends" ? loadSendList(requested) : null,
-      subject === NO_SEND_SUBJECT ? loadNoSendList(scope) : null,
-      countSendsForScope(scope),
-      countNoSendRecipients(scope),
-      listNoticeCandidates(),
-      documentsWithSends(),
-    ]);
+  const [
+    list,
+    noSendList,
+    sendScopeTotal,
+    noSendTotal,
+    candidates,
+    documents,
+    reminders,
+    eligibleForReminders,
+  ] = await Promise.all([
+    subject === "sends" ? loadSendList(requested) : null,
+    subject === NO_SEND_SUBJECT ? loadNoSendList(scope) : null,
+    countSendsForScope(scope),
+    countNoSendRecipients(scope),
+    listNoticeCandidates(),
+    documentsWithSends(),
+    // The master switch's own state, for the toolbar control (#52 §4). The
+    // NON-SEEDING accessor: `reminderPolicyWithSteps()` creates Sean's day 3 /
+    // day 7 rows on first use, and a list render is not an operator writing
+    // the policy — only /sends/reminders counts as that.
+    reminderPolicy(),
+    // The number "all eligible" would act on, for the Actions menu's own
+    // entry. Unscoped by the operator's filter on purpose: #52's three scopes
+    // are the selection, THE CURRENT FILTER, and all eligible, so an "all
+    // eligible" that honoured the filter would be the second one wearing the
+    // third one's label.
+    countEligibleForReminders(),
+  ]);
 
   // Per subject: the query as APPLIED (page clamped), the rows, and the two
   // numbers the selection controls need. Read off whichever loader ran, so
@@ -286,6 +351,7 @@ export default async function SendsPage({
   const rows = list?.rows ?? [];
   const counts = list?.counts ?? null;
   const pageFunnel = list?.pageFunnel ?? null;
+  const pageReminded = list?.pageReminded ?? 0;
 
   return (
     // max-w-7xl, wider than the other operator screens: this table carries a
@@ -414,6 +480,57 @@ export default async function SendsPage({
           );
         })}
       </nav>
+
+      {/* ── Reminders ───────────────────────────────────────────────────────
+          #52 §4's first bullet: "A Reminders control in the /sends toolbar
+          with an On / Off switch (the master switch)". The switch posts the
+          SAME action the panel's does, with `REMINDER_RETURN_PARAM` naming
+          this screen, so there is one writer of `policy.enabled` and the two
+          controls cannot disagree about what Off means.
+
+          ITS OWN FORM, outside both the filter GET form below and the
+          selection form further down — nested forms are not a thing, and this
+          one is a POST while both of those are GETs over the query string.
+
+          Rendered on both subjects: the master switch is install-wide, and an
+          operator on the "No send yet" tab who has just been told reminders
+          exist should not have to find the other tab to turn them on. The
+          per-send action is in the send list's Actions menu, where the
+          selection lives. */}
+      <section
+        className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-slate-200 p-4 text-sm"
+        aria-label="Reminders"
+      >
+        <span className="font-medium">
+          Reminders{" "}
+          <span className={reminders.enabled ? "text-green-700" : "text-amber-700"}>
+            {reminders.enabled ? "on" : "off"}
+          </span>
+        </span>
+        <form action={setReminderMasterAction}>
+          <input type="hidden" name={REMINDER_RETURN_PARAM} value="/sends" />
+          <input type="hidden" name="enabled" value={reminders.enabled ? "0" : "1"} />
+          <button
+            type="submit"
+            className="rounded border border-slate-900 px-2 py-1 text-xs text-slate-900"
+            title={
+              reminders.enabled
+                ? "Stops every reminder immediately. Nothing is deleted and no reminder step is spent, so turning it back on resumes the schedule."
+                : "Turns reminders on for every send that has reminders enabled. A send past its first reminder day is emailed on the next scheduler run."
+            }
+          >
+            Turn {reminders.enabled ? "off" : "on"}
+          </button>
+        </form>
+        <Link href={REMINDERS_PANEL_PATH} className="text-xs text-blue-700">
+          Reminder schedule, stop rule and &ldquo;last ran&rdquo; →
+        </Link>
+        <span className="text-xs text-slate-700">
+          {reminders.enabled
+            ? "Only sends with reminders turned on are nagged — the Reminders column says which, and when the next one is due."
+            : "Off means nothing is sent for any send. Every setting is kept."}
+        </span>
+      </section>
 
       {/* ── Filters ─────────────────────────────────────────────────────────
           Chips are links, so every filter change is an ordinary navigation
@@ -596,7 +713,7 @@ export default async function SendsPage({
               {firstOnPage}–{lastOnPage} of {total})
             </span>
           </h2>
-          <FunnelRow funnel={pageFunnel} />
+          <FunnelRow funnel={pageFunnel} reminded={pageReminded} />
 
           {/* ── Selection ──────────────────────────────────────────────────
               A plain GET form of real checkboxes. The two modes #50 asks for
@@ -670,20 +787,70 @@ export default async function SendsPage({
                   >
                     Preview / send a test
                   </button>
-                  {[
-                    ["Enable reminders", "GH #52"],
-                    ["Send as a letter", "GH #54"],
-                  ].map(([label, issue]) => (
-                    <button
-                      key={label}
-                      type="button"
-                      disabled
-                      className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
-                      title={`Not built yet — this action arrives with ${issue}. This card ships the selection it will run on.`}
-                    >
-                      {label} <span className="text-slate-500">· {issue}</span>
-                    </button>
-                  ))}
+                  {/* SHA-5999 / GH #52 §4: the per-send reminder switch, as
+                      a FOURTH destination for this same form. Both directions
+                      go to one confirm screen and the direction travels as
+                      the submit button's own name/value — which is also why
+                      neither of them can be the form's default submit: a
+                      stray Enter keypress stays on "Copy emails", the
+                      harmless one.
+
+                      The confirm screen shows the count and every skipped row
+                      with its reason, and writes nothing until it is
+                      submitted. #52 asks for that step by name, because
+                      enabling reminders across a back catalogue is what makes
+                      the next five-minute tick mail all of them. */}
+                  <button
+                    type="submit"
+                    formAction={REMINDERS_ENABLE_PATH}
+                    name={REMINDER_MODE_PARAM}
+                    value="enable"
+                    className="w-full rounded border border-slate-900 px-2 py-1 text-left text-slate-900"
+                    title="Shows how many of the selected sends would have reminders turned on, and which rows are skipped and why — not sent, already signed, declined or superseded. Writes nothing until you confirm on that screen, and sends no email."
+                  >
+                    Enable reminders
+                  </button>
+                  <button
+                    type="submit"
+                    formAction={REMINDERS_ENABLE_PATH}
+                    name={REMINDER_MODE_PARAM}
+                    value="disable"
+                    className="w-full rounded border border-slate-900 px-2 py-1 text-left text-slate-900"
+                    title="Turns reminders off for the selected sends, after a confirm step. “Off for this send”, not “stopped”: no unsent reminder is spent, so turning them back on resumes the schedule."
+                  >
+                    Disable reminders
+                  </button>
+                  {/* #52's THIRD scope — "all eligible sends" — which cannot
+                      be a submit on this form: the form carries the
+                      operator's current filter, and "all eligible" is
+                      deliberately the whole install. So it is a LINK whose
+                      query string IS an all-that-match selection over the
+                      eligible filter, resolved by the same parser and the
+                      same gate. If the count has moved by the time it is
+                      confirmed, `resolveSendSelection` refuses it with both
+                      numbers, exactly as it does for the filter scope. */}
+                  <Link
+                    href={`${REMINDERS_ENABLE_PATH}?${new URLSearchParams([
+                      [REMINDER_MODE_PARAM, "enable"],
+                      [SELECT_ALL_MATCHING_PARAM, String(eligibleForReminders)],
+                      ...ELIGIBLE_REMINDER_FILTERS.map((key) => [key, "true"] as [string, string]),
+                    ]).toString()}`}
+                    className="block w-full rounded border border-slate-300 px-2 py-1 text-left text-slate-900"
+                    title="Every send that has gone out and has not been signed, across the whole install — ignoring the filter you are looking at. The confirm screen shows which of them are declined or superseded and skips those."
+                  >
+                    Enable for all {eligibleForReminders} eligible
+                    <span className="block text-slate-500">
+                      sent and not signed · ignores your filter
+                    </span>
+                  </Link>
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
+                    title="Not built yet — this action arrives with GH #54. This card ships the selection it will run on."
+                  >
+                    Send as a letter <span className="text-slate-500">· GH #54</span>
+                  </button>
                 </div>
               </details>
             </div>
@@ -747,6 +914,17 @@ export default async function SendsPage({
                       Delivery
                     </th>
                     <th className="px-1.5 py-2">Status</th>
+                    {/* #52 §4's row indicator. Next to Status and Delivery
+                        because it answers the same kind of question — what is
+                        this send doing now — and because the three read
+                        together: a send that is "Sent · Not opened ·
+                        Reminders on, next: day 7" is one glance. */}
+                    <th
+                      className="px-1.5 py-2"
+                      title="Whether this send is being reminded about, and when the next reminder is due. Derived on every load: a replaced agreement that gets published again resumes, so nothing here is cached."
+                    >
+                      Reminders
+                    </th>
                     <th className="px-1.5 py-2">Created (UTC)</th>
                     {RECIPIENT_COLUMNS.map((column) => (
                       <th key={column.event} className="px-1.5 py-2">
@@ -764,7 +942,7 @@ export default async function SendsPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ send, delivery }) => {
+                  {rows.map(({ send, delivery, reminder }) => {
                     const first = firstEventTimes(send.events);
                     const seconds = readSeconds(send.events);
                     const outcomes = outcomeEntries(first);
@@ -852,6 +1030,19 @@ export default async function SendsPage({
                           className={`px-1.5 py-2 font-medium ${STATUS_CLASS[send.status] ?? "text-slate-700"}`}
                         >
                           {sendStatusLabel(send.status)}
+                        </td>
+                        {/* #52 §4: "Reminders on, next: day 7 (Dec 10)" /
+                            "Reminders off" / "Stopped: …". Composed by
+                            `reminderIndicator` out of the engine's own
+                            predicates, so this cell cannot claim a different
+                            precedence than the sweep; the `title` carries the
+                            full UTC timestamp, as every other date cell on
+                            this page does. */}
+                        <td
+                          className={`px-1.5 py-2 font-medium ${REMINDER_CLASS[reminder.tone]}`}
+                          title={reminder.title}
+                        >
+                          {reminder.label}
                         </td>
                         <td className="px-1.5 py-2 whitespace-nowrap">
                           <span title={send.createdAt.toISOString()}>

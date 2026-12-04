@@ -36,10 +36,11 @@
 // project the first time they appear on a page.
 
 import { prisma } from "@/lib/db";
-import { funnelFor, type Funnel } from "./lifecycle";
+import { funnelFor, remindedSendCount, type Funnel } from "./lifecycle";
 import { SEND_EMAIL_KIND } from "./constants";
 import { deliveryStateFor, FAILED_OUTBOUND_STATUSES, type DeliveryDisplay, type OutboundSummary } from "./deliveryState";
 import {
+  EMPTY_SEND_LIST_QUERY,
   SEND_FILTER_KEYS,
   SEND_PAGE_SIZE,
   sendListWhere,
@@ -51,7 +52,12 @@ import {
 } from "./filters";
 import { NO_SEND_LIST_ORDER, noSendListWhere } from "./noSend";
 import { projectDeliverySignalsForSends, refSendId } from "./projection";
+import { ELIGIBLE_REMINDER_FILTERS } from "./reminders/enableFor";
+import { reminderIndicator, type ReminderIndicator } from "./reminders/indicator";
+import { liveReminderSteps, reminderPolicy } from "./reminders/policy";
+import { isStopMode } from "./reminders/steps";
 import { allSendsWhere, type SendWithTrail } from "./sends";
+import { isSupersededSend } from "./superseded";
 
 /**
  * Every send with a `failed` or `bounced` outbound email.
@@ -127,9 +133,64 @@ export async function documentsWithSends(): Promise<{ slug: string; title: strin
   });
 }
 
+/**
+ * Which reminder steps a page of sends has already resolved, keyed by send id.
+ *
+ * ONE query for the whole page, the same shape `outboundSummariesForSends`
+ * takes, and for the same reason: the alternative is a `reminders` include on
+ * `SEND_INCLUDE`, which every other reader of a send would then pay for — the
+ * evidence rebuild, the recipient's own page, `GET /api/v1/sends/{id}`. The
+ * row indicator is the only consumer, so it is the only thing that loads it.
+ *
+ * `stepId` is all that is read: the indicator asks "which rungs are spent",
+ * and a row of ANY status — `sent`, `skipped`, or the sweep's `pending` claim
+ * — spends its rung. See `nextUnspent` in ./reminders/indicator.ts.
+ */
+export async function reminderLedgerForSends(
+  sends: readonly SendWithTrail[],
+): Promise<Map<number, number[]>> {
+  const byId = new Map<number, number[]>();
+  if (sends.length === 0) return byId;
+  const rows = await prisma.sendReminder.findMany({
+    where: { sendId: { in: sends.map((send) => send.id) } },
+    select: { sendId: true, stepId: true },
+  });
+  for (const row of rows) {
+    const held = byId.get(row.sendId);
+    if (held) held.push(row.stepId);
+    else byId.set(row.sendId, [row.stepId]);
+  }
+  return byId;
+}
+
+/**
+ * How many sends "all eligible" would cover (SHA-5999 / GH #52 §4).
+ *
+ * The number the Actions menu's "all eligible" entry carries as its confirmed
+ * count, and it is deliberately NOT scoped by the operator's current search,
+ * date range or chips: #52's three scopes are the selection, THE CURRENT
+ * FILTER, and all eligible — so an "all eligible" that silently honoured the
+ * filter would be the second scope wearing the third one's label.
+ *
+ * Through `sendListWhere` over `ELIGIBLE_REMINDER_FILTERS`, so the count, the
+ * link's query string and the set the confirm screen re-counts are one
+ * definition. Needs no `SendFilterContext` entries: neither chip in that list
+ * asks for the delivery-failure set.
+ */
+export async function countEligibleForReminders(): Promise<number> {
+  return prisma.send.count({
+    where: sendListWhere(
+      { ...EMPTY_SEND_LIST_QUERY, filters: [...ELIGIBLE_REMINDER_FILTERS] },
+      { deliveryFailedIds: new Set() },
+    ),
+  });
+}
+
 export type SendListRow = {
   send: SendWithTrail;
   delivery: DeliveryDisplay;
+  /** #52 §4's per-row reading: "Reminders on, next: day 7 (Dec 10)". */
+  reminder: ReminderIndicator;
 };
 
 export type SendListResult = {
@@ -143,6 +204,13 @@ export type SendListResult = {
   counts: Record<SendFilterKey, number>;
   /** Stage counts for THE VISIBLE PAGE. The screen says so next to them. */
   pageFunnel: Funnel;
+  /**
+   * #52's separate "Reminded" figure: sends on the VISIBLE PAGE that have
+   * been nagged at least once. Same page scope as `pageFunnel` so the two
+   * can be read side by side, and deliberately NOT one of its rungs — see
+   * the Reminded block in ./lifecycle.ts.
+   */
+  pageReminded: number;
 };
 
 /**
@@ -154,7 +222,10 @@ export type SendListResult = {
  * whole table match this one condition", which reads as a bug the moment two
  * chips are on.
  */
-export async function loadSendList(requested: SendListQuery): Promise<SendListResult> {
+export async function loadSendList(
+  requested: SendListQuery,
+  now: Date = new Date(),
+): Promise<SendListResult> {
   const context: SendFilterContext = { deliveryFailedIds: await resolveDeliveryFailedIds() };
   const where = sendListWhere(requested, context);
 
@@ -188,16 +259,53 @@ export async function loadSendList(requested: SendListQuery): Promise<SendListRe
   );
 
   const outbounds = await outboundSummariesForSends(sends);
+  // The reminder indicator's three install-wide inputs, read ONCE for the
+  // page. `reminderPolicy()` + `liveReminderSteps()` rather than
+  // `reminderPolicyWithSteps()`, deliberately: that accessor SEEDS day 3 /
+  // day 7 on first use, and loading a list is not an operator writing the
+  // policy — a screen that created rows by being looked at would put a
+  // schedule on an install whose operator has never opened Reminders.
+  const [policy, steps, ledger] = await Promise.all([
+    reminderPolicy(),
+    liveReminderSteps(),
+    reminderLedgerForSends(sends),
+  ]);
+
   return {
     query: { ...requested, page },
     rows: sends.map((send) => ({
       send,
       delivery: deliveryStateFor(send, outbounds.get(send.id) ?? []),
+      reminder: reminderIndicator({
+        now,
+        policy,
+        steps,
+        send: {
+          // The first `sent` EVENT, never `Send.sentAt` — the column is a
+          // cache that an API-created or pre-column row can carry
+          // differently, and the offsets have to be measured from the thing
+          // the engine measures them from. Events arrive ascending from
+          // `SEND_INCLUDE`, so the first match is the earliest.
+          sentAt: send.events.find((event) => event.type === "sent")?.occurredAt ?? null,
+          eventTypes: send.events.map((event) => event.type),
+          reminderEnabledAt: send.reminderEnabledAt,
+          reminderStopMode: isStopMode(send.reminderStopMode) ? send.reminderStopMode : null,
+          recipientEmail: send.recipient.email,
+          // AS OF NOW, on every render. #52: re-publishing a retired document
+          // clears `retiredAt` and the links come back, so a cached verdict
+          // would leave a live agreement reading "Stopped: superseded"
+          // forever.
+          superseded: isSupersededSend(send),
+          deliveryFailed: context.deliveryFailedIds.has(send.id),
+        },
+        ledgerStepIds: ledger.get(send.id) ?? [],
+      }),
     })),
     total,
     pageCount,
     counts,
     pageFunnel: funnelFor(sends),
+    pageReminded: remindedSendCount(sends),
   };
 }
 

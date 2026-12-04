@@ -221,6 +221,16 @@ type Fixture = {
   accepted?: boolean;
   /** An EmailOutbound for this send, with the channel state it ended in. */
   outbound?: { status: string; lastError?: string | null };
+  /**
+   * Turn reminders on for this send — the `remindersOn` chip's one fact
+   * (SHA-5999 / GH #52 §4).
+   *
+   * Written as the COLUMN rather than through `applyReminderToggle`, like
+   * `accepted` above writes the acceptance row directly: this fixture is about
+   * what the filters select, and routing it through the bulk action would make
+   * the cross-check depend on that action's eligibility rules as well.
+   */
+  remindersOn?: boolean;
 };
 
 async function seed(fixture: Fixture): Promise<number> {
@@ -239,6 +249,12 @@ async function seed(fixture: Fixture): Promise<number> {
         acceptedAt: new Date("2026-11-20T12:00:00Z"),
         acceptorName: "Dana Reyes",
       },
+    });
+  }
+  if (fixture.remindersOn) {
+    await prisma.send.update({
+      where: { id: send.id },
+      data: { reminderEnabledAt: new Date("2026-11-21T09:00:00Z") },
     });
   }
   if (fixture.outbound) {
@@ -307,6 +323,17 @@ async function seedEveryState(): Promise<Record<string, number>> {
       outbound: { status: "bounced" },
     }),
     queued: await seed({ email: "queued@example.test", outbound: { status: "queued" } }),
+    // Reminders ON, and otherwise an ordinary sent-and-unsigned row — which
+    // is the state the whole reminder feature is about. It is the only send
+    // in the fixture with the column set, so `remindersOn` selects exactly
+    // one and `remindersOff` selects everything else: both chips are
+    // non-vacuous and neither matches the whole table, which is what the
+    // cross-check below requires of every filter.
+    remindersOn: await seed({
+      email: "being-nagged@example.test",
+      events: ["sent"],
+      remindersOn: true,
+    }),
     onAddendum: await seed({
       email: "addendum@example.test",
       versionId: addendumVersionId,
@@ -456,6 +483,23 @@ test("the fixture really is in the states the cross-check depends on", async () 
   assert.ok(await has("superseded", ids.voided));
   assert.ok(!(await has("superseded", ids.signedThenSuperseded)));
   assert.ok(!(await has("superseded", ids.sentOnly)), "the MSA is not retired");
+
+  // The reminder chips (SHA-5999 / GH #52 §4) are the only two in this table
+  // read off a COLUMN rather than the trail, so the fact worth pinning is
+  // which column: a send that has been SENT is not thereby being reminded
+  // about, and a send with reminders on is in exactly one of the two chips.
+  assert.ok(await has("remindersOn", ids.remindersOn));
+  assert.ok(!(await has("remindersOff", ids.remindersOn)), "the two chips are exclusive");
+  assert.ok(
+    await has("remindersOff", ids.sentOnly),
+    "a sent send is not being reminded about unless somebody turned reminders on",
+  );
+  assert.ok(!(await has("remindersOn", ids.sentOnly)));
+  // And no reminder chip is a question about the trail at all: the row with
+  // reminders on has exactly one `sent` event and nothing else, so neither
+  // chip can be an alias for a lifecycle state.
+  assert.ok(await has("sent", ids.remindersOn));
+  assert.ok(await has("notClicked", ids.remindersOn));
 });
 
 test("chips combine with AND, and both halves still agree on every pair", async () => {
@@ -845,6 +889,58 @@ test("the screen renders a mangled query instead of erroring on it", async () =>
     assert.ok(page.hrefs.includes(`/sends/${id}`), `send ${id} vanished on a mangled query`);
   }
   assert.match(page.text, /Stages reached/);
+});
+
+test("the page summary carries #52's separate Reminded figure, page-scoped", async () => {
+  // The rendered LABEL is deliberately not asserted here: walkTree does not
+  // invoke function components (see its comment), so `Reminded` sits inside
+  // <FunnelRow> where no page.text assertion can reach it — exactly as every
+  // FUNNEL_LABEL rung already does. What IS assertable, and is the half that
+  // could silently go wrong, is the number the screen is handed.
+  await seedEveryState();
+  const nagged = await seed({
+    email: "nagged@example.test",
+    events: ["sent", "reminder_sent", "reminder_sent"],
+  });
+  const naggedOnce = await seed({
+    email: "nagged-once@example.test",
+    events: ["sent", "reminder_sent"],
+  });
+
+  const all = await list.loadSendList(filters.EMPTY_SEND_LIST_QUERY);
+  // Two sends were chased, not three emails' worth: the figure counts sends,
+  // so it stays comparable with the Sent rung beside it.
+  assert.equal(all.pageReminded, 2, "both nagged sends must count, each once");
+  assert.ok(
+    all.pageReminded < all.pageFunnel.sent,
+    "a reminder must never inflate Sent; the nagged sends were sent too",
+  );
+
+  // Page-scoped like pageFunnel, and the screen says "on this page" next to
+  // it. A figure computed over the whole table under that wording would lie.
+  const narrow = await list.loadSendList({
+    ...filters.EMPTY_SEND_LIST_QUERY,
+    search: "nagged-once@example.test",
+  });
+  assert.equal(narrow.rows.length, 1);
+  assert.equal(narrow.rows[0].send.id, naggedOnce);
+  assert.equal(narrow.pageReminded, 1);
+
+  const none = await list.loadSendList({
+    ...filters.EMPTY_SEND_LIST_QUERY,
+    search: "untouched@example.test",
+  });
+  assert.equal(none.rows.length, 1);
+  assert.equal(none.pageReminded, 0, "a page with no reminders reads 0");
+
+  // And the ledger/indicator half is untouched by it: being reminded is not
+  // the same as having reminders turned ON, which is the chip's question.
+  assert.equal(
+    (await list.loadSendList({ ...filters.EMPTY_SEND_LIST_QUERY, filters: ["remindersOn"] }))
+      .rows.some((r) => r.send.id === nagged),
+    false,
+    "nobody turned reminders on for the nagged fixture; the two reads are distinct",
+  );
 });
 
 test("the screen's chips, counts and pager are links an operator can share", async () => {

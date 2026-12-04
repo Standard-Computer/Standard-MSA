@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import {
   EMPTY_SEND_LIST_QUERY,
   SEND_FILTERS,
+  SEND_FILTER_BY_KEY,
   SEND_FILTER_KEYS,
   SEND_FILTER_PARAM_SPECS,
   SEND_LIST_ORDER,
@@ -57,6 +58,100 @@ test("every filter is declared once, with both halves and a usable tooltip", () 
       `${filter.key}'s tooltip does not explain the filter: ${filter.tooltip}`,
     );
   }
+});
+
+// ── The reminder chips (SHA-5999 / GH #52 §4) ──────────────────────────────
+//
+// The only two filters in this table read off a COLUMN rather than the trail,
+// which is what makes them worth their own arms: everything else in here is a
+// question about what happened to a send, and these two are a question about
+// an operator's own setting. tests/sends/list-filters-db.test.ts cross-checks
+// their SQL against their predicate over a real fixture; these arms are about
+// the param vocabulary and about what the chips mean.
+
+test("the reminder chips are exclusive and exhaustive over one column", () => {
+  const on = SEND_FILTER_BY_KEY.remindersOn;
+  const off = SEND_FILTER_BY_KEY.remindersOff;
+  const ctx = { deliveryFailedIds: new Set<number>() };
+  const base = {
+    id: 1,
+    events: [{ type: "sent" }],
+    acceptance: null,
+    documentVersion: { document: { retiredAt: null } },
+  };
+  const enabled = { ...base, reminderEnabledAt: new Date("2026-12-01T00:00:00Z") };
+  const disabled = { ...base, reminderEnabledAt: null };
+
+  assert.equal(on.predicate(enabled, ctx), true);
+  assert.equal(off.predicate(enabled, ctx), false);
+  assert.equal(on.predicate(disabled, ctx), false);
+  assert.equal(off.predicate(disabled, ctx), true);
+  // Neither chip asks about the MASTER switch, and that is deliberate: a chip
+  // that went empty the moment reminders were switched off would hide the very
+  // set an operator switching them back on needs to check. Nothing in this
+  // module can read the policy — it is pure and imports no accessor — so the
+  // observable form of that promise is the SQL fragment, which must mention
+  // only the one column.
+  assert.deepEqual(on.where(ctx), { reminderEnabledAt: { not: null } });
+  assert.deepEqual(off.where(ctx), { reminderEnabledAt: null });
+  // Both tooltips have to say that the per-send setting is not the master
+  // switch, because an operator reading "Reminders on" on 40 rows while
+  // nothing is being sent is owed the reason.
+  for (const chip of [on, off]) {
+    assert.match(chip.tooltip, /master switch|turned on for this send|not turned on/i);
+  }
+});
+
+test("reminders=true|false is one param for both polarities", () => {
+  // The API spelling an integration reaches for. `notSent`/`sent` already work
+  // this way; a caller should not have to learn which of two key names this
+  // install happens to call the negative one.
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("reminders=true")).filters,
+    ["remindersOn"],
+  );
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("reminders=false")).filters,
+    ["remindersOff"],
+  );
+  // And the chip keys themselves, which are what the screen's own URLs use.
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("remindersOn=true")).filters,
+    ["remindersOn"],
+  );
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("remindersOff=true")).filters,
+    ["remindersOff"],
+  );
+  // Each name's negative polarity is the OTHER chip, not nothing: "reminders
+  // are not off" is a set this table can answer, unlike `deliveryFailed=false`.
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("remindersOff=false")).filters,
+    ["remindersOn"],
+  );
+  assert.deepEqual(parseSendFilterParams(new URLSearchParams("reminders=yes")).unsupported, []);
+  assert.deepEqual(parseSendFilterParams(new URLSearchParams("reminders=yes")).filters, []);
+});
+
+test("a reminder chip survives the href round-trip", () => {
+  // The chip is a Link, so its own href has to parse back to the query it was
+  // built from — otherwise clicking it would drop the operator's other
+  // filters, which is the bug the inverse-pair test above exists for.
+  assert.equal(
+    sendListHref({ ...EMPTY_SEND_LIST_QUERY, filters: ["remindersOn"] }),
+    "/sends?remindersOn=true",
+  );
+  const both = { ...EMPTY_SEND_LIST_QUERY, filters: ["sent", "remindersOn"] as const };
+  assert.deepEqual(
+    parseSendListQuery(sendListParams({ ...both, filters: [...both.filters] })).filters,
+    ["sent", "remindersOn"],
+  );
+  // Both chips at once is a legal, empty-by-construction query rather than an
+  // error: the parser's job is to be total, and `sendListWhere` ANDs them.
+  assert.deepEqual(
+    parseSendFilterParams(new URLSearchParams("remindersOn=true&remindersOff=true")).filters,
+    ["remindersOn", "remindersOff"],
+  );
 });
 
 test("the Not clicked tooltip says a page load counts, in plain words", () => {

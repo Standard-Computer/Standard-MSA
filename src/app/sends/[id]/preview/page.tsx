@@ -15,8 +15,10 @@ import {
   draftMsaTestSend,
   testSendLimitRefusal,
 } from "@/lib/sends/testSend";
+import { draftReminderTestSend } from "@/lib/sends/reminders/testReminder";
+import { REMINDERS_PANEL_PATH } from "@/lib/sends/selectionForm";
 import { requireOperator } from "@/lib/auth/page";
-import { testSendAction } from "../../actions";
+import { testReminderAction, testSendAction } from "../../actions";
 
 // The operator's read-only preview of one recipient's copy (SHA-5908 / GH #50
 // §4).
@@ -113,6 +115,18 @@ export default async function SendPreviewPage({
   ]);
   const composed = email.configured
     ? await draftMsaTestSend({
+        send,
+        mspName: identity?.name ?? null,
+        baseUrl: email.config.baseUrl,
+      })
+    : null;
+  // The REMINDER's own composition (SHA-5999 / GH #52 §4), from
+  // `composeReminderEmail` → `composeTestSend` — #51's shared piece, which its
+  // own header promised this issue would reuse. A second read of the same
+  // facts, not a second preview path: the two differ only in which message
+  // they compose.
+  const reminderComposed = email.configured
+    ? await draftReminderTestSend({
         send,
         mspName: identity?.name ?? null,
         baseUrl: email.config.baseUrl,
@@ -249,6 +263,112 @@ export default async function SendPreviewPage({
             </p>
             <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap rounded border border-slate-300 bg-white p-3 text-xs">
               {composed.message.text}
+            </pre>
+          </details>
+        ) : null}
+      </div>
+
+      {/* ── Preview and test a REMINDER (SHA-5999 / GH #52 §4) ───────────────
+          #52: "Use #51's shared preview/test piece so the operator can
+          preview a reminder and send a test reminder to their own address."
+
+          On THIS screen rather than on one of its own, and reached from the
+          list through the Actions menu entry that already exists ("Preview /
+          send a test", which takes exactly one row and refuses with the real
+          numbers when more are ticked — src/app/sends/preview/page.tsx). A
+          second redirector would have been a byte-identical copy of that one,
+          and this screen is already the answer to "what will this recipient
+          get".
+
+          Rendered for ANY send, including one with no reminders enabled and
+          one that has never been sent: the whole point is to read the wording
+          before turning the feature on, so refusing the preview until a
+          reminder was already due would make it useless for the one decision
+          it informs. Nothing here is recorded, and no reminder step is
+          spent — a test is not a reminder. */}
+      <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-4 text-sm text-slate-900">
+        <h2 className="font-medium">Send a test reminder to this address</h2>
+        <p className="mt-1">
+          The reminder {send.recipient.email} would get if they left this agreement unanswered —
+          the real wording, from the real composer. It is gentle by design: no deadline, no
+          consequence, and a line saying no action is needed if they have already reviewed it.
+        </p>
+        <p className="mt-1">
+          Nothing is recorded against this send and <strong>no reminder step is spent</strong>,
+          so the reminder this previews still goes out on its real day.{" "}
+          <Link href={REMINDERS_PANEL_PATH} className="text-blue-700">
+            The schedule and the master switch
+          </Link>{" "}
+          decide whether and when that is.
+        </p>
+        <p className="mt-1">
+          Both links in it — their agreement and &ldquo;Stop these reminders&rdquo; — point at
+          this preview instead. The stop link is a real control that turns this send&rsquo;s
+          reminders off, so a test must not carry a working one to whatever address you type.
+        </p>
+
+        {!email.configured ? (
+          <div className="mt-3 rounded border border-red-300 bg-red-50 p-3">
+            <p className="font-medium">Email is not configured, so no test can be sent.</p>
+            <p className="mt-1">{email.reason}</p>
+            <p className="mt-2">
+              <Link href="/settings/email" className="text-blue-700">
+                Settings → Email
+              </Link>
+            </p>
+          </div>
+        ) : limited !== null ? (
+          // The SAME hourly allowance as the MSA test above, not a second one:
+          // the limit protects the outbound mail path rather than a feature,
+          // so a reminder test and an MSA test spend the same budget. Both
+          // boxes therefore show the same refusal at the same moment.
+          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3">{limited}</div>
+        ) : reminderComposed !== null && !reminderComposed.ok ? (
+          // The composer refused — the send's token survived the rewrite of
+          // the agreement link or of the stop link. Rendering the reason
+          // rather than a form is the point: there is nothing an operator can
+          // do about it, and offering the button would mail it.
+          <div className="mt-3 rounded border border-red-300 bg-red-50 p-3">
+            {reminderComposed.error}
+          </div>
+        ) : (
+          <form action={testReminderAction} className="mt-3 flex flex-wrap items-end gap-2">
+            <input type="hidden" name="sendId" value={send.id} />
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-700">Your email address</span>
+              <input
+                type="email"
+                name="testTo"
+                defaultValue={prefill}
+                placeholder="you@example.com"
+                className="w-72 rounded border border-slate-300 px-2 py-1"
+              />
+            </label>
+            <button
+              type="submit"
+              className="rounded bg-slate-900 px-3 py-1.5 text-white"
+              title="Mails one test reminder to the address in the box. Sends nothing to the recipient, records nothing against this send, and spends no reminder step."
+            >
+              Send test reminder
+            </button>
+            <p className="w-full text-xs text-slate-700">
+              Only the address typed here is used. Test reminders count against the same{" "}
+              {TEST_SEND_HOURLY_LIMIT} tests per hour as the message above ({testsThisHour} used
+              so far).
+            </p>
+          </form>
+        )}
+
+        {reminderComposed !== null && reminderComposed.ok ? (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-blue-700">
+              What the test reminder says
+            </summary>
+            <p className="mt-2 text-xs text-slate-700">
+              Subject: <code>{reminderComposed.message.subject}</code>
+            </p>
+            <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap rounded border border-slate-300 bg-white p-3 text-xs">
+              {reminderComposed.message.text}
             </pre>
           </details>
         ) : null}

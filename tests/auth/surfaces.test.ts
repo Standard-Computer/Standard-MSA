@@ -125,6 +125,20 @@ test("a literal /sends/<word> screen is not swallowed by /sends/[id]", () => {
   // the path falls to UNMATCHED, and `/sends/[id]` answers for it instead —
   // as the send DETAIL screen. The verdict is the only thing that sees it.
   assert.equal(classifyPath("/sends/preview").pattern, "/sends/preview");
+  // SHA-5999 / GH #52 §4's Reminders panel, exactly the same hazard and the
+  // same reason to assert it here: measured, with the `/sends/reminders`
+  // entry deleted the whole suite stays green and the panel classifies as
+  // `/sends/[id]` — the send DETAIL screen. surfaces.ts says this pin is
+  // what holds that order, and this line is what makes that true.
+  assert.equal(classifyPath("/sends/reminders").pattern, "/sends/reminders");
+  // The confirm screen is three segments, so no `[id]` pattern can swallow
+  // it and deleting its entry really does fall to UNMATCHED (which
+  // coverage.test.ts does catch). Pinned anyway so the pair is read as one
+  // decision rather than one guarded entry beside an unguarded one.
+  assert.equal(
+    classifyPath("/sends/reminders/enable").pattern,
+    "/sends/reminders/enable",
+  );
   // And the general entry still owns a real id.
   assert.equal(classifyPath("/sends/12").pattern, "/sends/[id]");
 });

@@ -212,6 +212,27 @@ export const SURFACES: readonly Surface[] = [
   // what makes the accident invisible; the pattern pin in
   // tests/auth/surfaces.test.ts is what holds the order.
   { pattern: "/sends/preview", kind: "operator", refusal: "redirect" },
+  // The Reminders panel and its confirm screen (SHA-5999 / GH #52 §4). Both
+  // listed, and the ORDER is the point for the first one — measured, exactly
+  // as the `/sends/preview` note above was: with the `/sends/reminders` entry
+  // removed, `classifyPath("/sends/reminders")` answers
+  // `{pattern: "/sends/[id]", …}` and tests/auth/coverage.test.ts stays GREEN
+  // (fail 0). So leaving it out does not fall through to UNMATCHED at all; it
+  // is silently classified as the send DETAIL screen, and nothing catches it.
+  // The two happen to want the same answer today, which is what makes the
+  // accident invisible; the pattern pin in tests/auth/surfaces.test.ts is what
+  // holds the order.
+  //
+  // The second is three segments that no `[id]` pattern here matches, so it
+  // really would fall to UNMATCHED — that is the one coverage.test.ts flagged.
+  // It is listed because it resolves a selection of real sends and renders
+  // their addresses, and because "deny by default happening to be right" is
+  // not a decision.
+  //
+  // SCREENS, so `redirect`: neither writes anything. What writes is the
+  // server action each one's form posts.
+  { pattern: "/sends/reminders/enable", kind: "operator", refusal: "redirect" },
+  { pattern: "/sends/reminders", kind: "operator", refusal: "redirect" },
   // The operator's read-only preview of the recipient's copy (SHA-5908 /
   // GH #50 §4). Listed explicitly, not left to UNMATCHED: it renders the
   // agreement body prepared for one named recipient, so "deny by default"

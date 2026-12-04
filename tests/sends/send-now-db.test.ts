@@ -561,9 +561,23 @@ test("/sends offers Send now on the same form as Copy emails, with no JavaScript
     !walked.disabledLabels.some((label) => label.includes("Send now")),
     "Send now must not still be rendered disabled",
   );
+  // A FOURTH destination on the same form (SHA-5999 / GH #52 §4), and the
+  // reminders placeholder this test used to pin is gone with it — the action
+  // is real now. Pinned here beside the other three for the same reason: all
+  // four read ONE selection through one parser, and a destination reached by
+  // its own form would be a second wire contract to keep in step.
   assert.ok(
-    walked.disabledLabels.some((label) => label.includes("GH #52")),
-    "reminders are still to come, and still named",
+    walked.buttonFormActions.includes(selectionForm.REMINDERS_ENABLE_PATH),
+    "a submit button must carry formAction=/sends/reminders/enable",
+  );
+  assert.ok(
+    !walked.disabledLabels.some((label) => label.includes("GH #52")),
+    "Enable reminders must not still be rendered disabled",
+  );
+  // Snail Mail is the one that is genuinely still to come, and still named.
+  assert.ok(
+    walked.disabledLabels.some((label) => label.includes("GH #54")),
+    "letter sending is still to come, and still named",
   );
 });
 
