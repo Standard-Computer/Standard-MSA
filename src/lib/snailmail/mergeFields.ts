@@ -14,10 +14,17 @@
 //   * `accepted_date`/`effective_date` src/lib/sends/merge.ts, acceptanceMergeVars()
 //   * `msp_*` / `document_*`           src/lib/legal/variables.ts, the public resolver
 //
-// tests/snailmail/mergeFields.test.ts holds every `client_*` and date name
-// here against what recipientMergeVars()/acceptanceMergeVars() really emit, so
-// a rename in the resolver fails there rather than printing a blank letter.
+// tests/snailmail/pure.test.ts holds every `client_*` and date name here
+// against what recipientMergeVars()/acceptanceMergeVars() really emit, so a
+// rename in the resolver fails there rather than printing a blank letter.
 // When #48 lands it can source FROM this constant rather than the reverse.
+//
+// (That line used to name a `tests/snailmail/mergeFields.test.ts` which has
+// never existed — finding 1 on PR #61's review. Corrected here rather than
+// left for a second reviewer to re-report, because these headers are how this
+// repo is navigated. The gate is real and bites: SHA-5899 adding client_city /
+// client_state / client_zip to the resolver without listing them here reds
+// that file, which is how the three below arrived in the same commit.)
 //
 // PURE: no database, no React, no server-only import, so #54, the screen and
 // the test all read the same module.
