@@ -31,13 +31,22 @@ delete process.env.STANNP_API_KEY;
 delete process.env.APP_ENCRYPTION_KEY;
 execSync("npx prisma migrate deploy", { stdio: "pipe", env: process.env });
 
-// Both fakes END IN LETTERS, deliberately. The presence test below sweeps the
+// Both fakes END IN LETTERS and both read `...not-real-...`, deliberately,
+// and both halves were measured rather than guessed.
+//
+// The `not-real` body is what keeps gitleaks — a required check — quiet: the
+// same value spelled `stannp-test-key-0000-from-env-wxyz` is reported as a
+// generic-api-key at entropy 3.86 wherever it is assigned to something whose
+// name contains `key`, while `...not-real-env1` is not. Measured on gitleaks
+// 8.30.1, the version CI pins.
+//
+// The letter ending is a different guard. The presence test below sweeps the
 // serialised shape for `String(key.length)` — a two-character needle — and a
 // key ending in digits makes its own last-4 collide with that needle, so the
 // assertion would fail on code that leaks nothing. The email suite documents
 // the same class of false positive for its clock field.
 const STORED_KEY = "stannp-test-key-0000-not-real-abcd";
-const ENV_KEY = "stannp-test-key-0000-from-env-wxyz";
+const ENV_KEY = "stannp-test-key-0000-not-real-env1";
 
 let prisma: typeof import("../../src/lib/db").prisma;
 let integration: typeof import("../../src/lib/secrets/integration");

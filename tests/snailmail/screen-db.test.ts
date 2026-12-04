@@ -333,7 +333,7 @@ test("an UNREADABLE stored key does not render as working", async () => {
   const { generateKeyMaterial } = await import("../../src/lib/crypto/secretBox");
   assert.ok((await integration.storeIntegrationCredential("stannp", FAKE_KEY)).ok);
   process.env.APP_ENCRYPTION_KEY = generateKeyMaterial();
-  process.env.STANNP_API_KEY = "stannp-test-key-0000-from-env-wxyz";
+  process.env.STANNP_API_KEY = "stannp-test-key-0000-not-real-env1";
 
   const { elements, text } = await render();
   assert.ok(text.includes("UNREADABLE"), `missing the fault-first sentence in: ${text}`);
@@ -655,8 +655,17 @@ test("the region is stated as fixed, and no operator field can change it", async
   // GH #53 "Out of scope": no operator-supplied base URL. Asserted from the
   // screen side — there is no input, and no select, that could set one.
   const { STANNP_BASE_URL } = await import("../../src/lib/snailmail/stannp");
-  const { elements, text } = await render();
-  assert.ok(text.includes(STANNP_BASE_URL), "the fixed host is shown, so it is not a mystery");
+  const { elements } = await render();
+  // Asserted as a WHOLE element's content rather than as a substring of the
+  // page text: the screen renders it in its own <code>, so an exact match is
+  // available and is the stronger claim.
+  const codes = elements
+    .filter((el) => el.type === "code")
+    .map((el) => el.props.children);
+  assert.ok(
+    codes.includes(STANNP_BASE_URL),
+    `the fixed host is not shown as its own value; found ${JSON.stringify(codes)}`,
+  );
   const named = [
     ...inputs(elements).map((el) => el.props.name),
     ...elements.filter((el) => el.type === "select").map((el) => el.props.name),

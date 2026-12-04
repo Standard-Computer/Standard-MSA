@@ -154,14 +154,21 @@ test("no request URL ever contains the key, in any form", async () => {
   await stannp.getLetter(42, { fetchImpl: get.fetchImpl });
 
   const urls = [...list.calls, ...create.calls, ...get.calls].map((c) => c.url);
-  assert.equal(urls.length, 3, "all three endpoints were exercised");
+  // Each URL asserted WHOLE rather than by prefix or substring. Exact
+  // equality is the stronger claim — it pins the path too, so a call to the
+  // wrong endpoint cannot pass — and it keeps these out of the
+  // incomplete-URL-substring class of static-analysis finding that a
+  // `.includes("https://…")`-shaped assertion lands in even inside tests/.
+  assert.deepEqual(urls, [
+    `${stannp.STANNP_BASE_URL}/templates/list`,
+    `${stannp.STANNP_BASE_URL}/letters/create`,
+    `${stannp.STANNP_BASE_URL}/letters/get/42`,
+  ]);
   for (const url of urls) {
     assert.ok(!url.includes(FAKE_KEY), `the key is not in ${url}`);
     assert.ok(!url.includes(encodeURIComponent(FAKE_KEY)), "nor percent-encoded");
     assert.ok(!/api_key/i.test(url), `no api_key parameter in ${url}`);
     assert.ok(!url.includes("?"), `no query string at all in ${url}`);
-    // …and every URL is on the fixed US1 host, never an operator-supplied one.
-    assert.ok(url.startsWith(`${stannp.STANNP_BASE_URL}/`), `${url} is on the fixed base URL`);
   }
   // The key is not in a request BODY either — the create call is the only one
   // with a body, and the key belongs in the header alone.
@@ -423,9 +430,14 @@ test("getLetter reads a letter back and escapes its id into the path", async () 
   assert.ok(result.ok, result.ok ? "" : result.message);
   assert.deepEqual(result.value, { id: "42", status: "posted" });
   // The id is percent-encoded, so a crafted id cannot climb out of the
-  // endpoint it was meant for.
+  // endpoint it was meant for. Asserted as the WHOLE url: a prefix check
+  // would pass on `/letters/get/4 2/../letters` too, which is the exact thing
+  // being ruled out.
+  assert.equal(
+    calls[0].url,
+    `${stannp.STANNP_BASE_URL}/letters/get/4%202%2F..%2Fletters`,
+  );
   assert.ok(!calls[0].url.includes("../"), `path traversal in ${calls[0].url}`);
-  assert.ok(calls[0].url.startsWith(`${stannp.STANNP_BASE_URL}/letters/get/`));
 });
 
 // ── Fail closed, through the client ─────────────────────────────────────────
@@ -445,7 +457,7 @@ test("an unreadable stored key fails closed in the client, with no fetch and no 
   // Stored under the generated key, then the operator sets a DIFFERENT env
   // key — and also sets the fallback variable.
   process.env.APP_ENCRYPTION_KEY = generateKeyMaterial();
-  process.env.STANNP_API_KEY = "stannp-test-key-0000-from-env-wxyz";
+  process.env.STANNP_API_KEY = "stannp-test-key-0000-not-real-env1";
 
   const { fetchImpl, calls } = stubFetch([{ status: 200, body: templateListBody }]);
   const result = await stannp.listTemplates({ fetchImpl });
@@ -457,7 +469,7 @@ test("an unreadable stored key fails closed in the client, with no fetch and no 
 test("the env fallback does work when nothing is stored", async () => {
   // The other polarity, so "fails closed" is not quietly "never works".
   await prisma.integrationCredential.deleteMany();
-  const envKey = "stannp-test-key-0000-from-env-wxyz";
+  const envKey = "stannp-test-key-0000-not-real-env1";
   process.env.STANNP_API_KEY = envKey;
   const { fetchImpl, calls } = stubFetch([{ status: 200, body: templateListBody }]);
   const result = await stannp.listTemplates({ fetchImpl });
@@ -533,7 +545,7 @@ test("STANNP_API_KEY is in the redaction set, so an ENV key is stripped with no 
   // The env half of § 4, asserted against redactSecrets() directly: the
   // client's `extraSecrets` covers a stored key, and this covers the fallback.
   const { redactSecrets, REDACTED } = await import("../../src/lib/email/redact");
-  const envKey = "stannp-test-key-0000-from-env-wxyz";
+  const envKey = "stannp-test-key-0000-not-real-env1";
   process.env.STANNP_API_KEY = envKey;
   assert.equal(
     redactSecrets(`Stannp said no to ${envKey} today`),
