@@ -327,17 +327,64 @@ For bounce/complaint tracking, point your provider's event webhook at
 
 ### Scheduled jobs
 
-Three endpoints need an external scheduler (any cron works). All take
-`Authorization: Bearer $CRON_SECRET`:
+**Most of this now runs itself — no external cron needed.** The app starts an
+in-process timer at boot that runs three jobs every five minutes:
+
+| Job | What it does |
+|---|---|
+| Email queue | retries outbound mail that failed, and sends what is queued |
+| Webhook deliveries | signed POSTs to your `/api/v1/webhooks` subscriptions, with retries |
+| MSA reminders | the day 3 / day 7 reminder sweep (Settings → reminders) |
+
+If you upgraded from a version before this and never wired a cron, **those
+first two have not been running on your install** — and they will start the
+moment you deploy this. Expect queued retries and any backlogged webhook
+deliveries to go out shortly after start-up.
+
+Check it is alive in **Settings → Email → Scheduled jobs**: it shows the last
+run's time, which jobs ran, and whether any failed. The application log also
+carries one `[scheduler]` line at boot saying whether the timer started.
+
+The timer needs no configuration and no `CRON_SECRET`. It is safe because the
+app runs as a **single instance** (`railway.json` pins `numReplicas: 1`, and
+the bundled compose file runs one container). If you scale to more than one
+replica, turn the timer off and use external cron instead — otherwise every
+replica runs its own copy of every sweep.
+
+**`/api/cron/liveness` is still external-only.** It needs the request's own
+origin to build the probe target and to address its alert email, which a
+background timer has no way to know, so the embed liveness monitor only runs
+when something calls it:
 
 ```cron
-*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/email     # outbound mail queue + retries
-*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/webhooks  # signed webhook deliveries + retries
 */10 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/liveness  # /legal embed liveness monitor
 ```
 
-Without these, mail and webhooks still queue durably; they just only move
-when the endpoint is hit.
+#### Using your own scheduler instead
+
+Set **`DISABLE_INTERNAL_SCHEDULER=1`** and restart. The timer does not start
+(the boot log says so), and you drive all four endpoints yourself. Every one
+takes `Authorization: Bearer $CRON_SECRET`:
+
+```cron
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/email      # outbound mail queue + retries
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/webhooks   # signed webhook deliveries + retries
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/reminders  # MSA reminder sweep
+*/10 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/liveness   # /legal embed liveness monitor
+```
+
+The endpoints work whether or not the timer is running, so you can also point
+cron at them as a belt-and-braces measure — the reminder ledger makes a
+reminder step fire at most once per send however many sweeps race, and the
+email queue claims its rows.
+
+Every `/api/cron/*` route answers **503** when `CRON_SECRET` is unset (the
+endpoints are switched off) and **401** on a wrong token. `/api/cron/reminders`
+returns the sweep's counts, so a cron that logs its output tells you what
+happened.
+
+Without a timer *and* without cron, mail and webhooks still queue durably and
+reminders are still scheduled; nothing moves until something runs the sweep.
 
 ## The API
 

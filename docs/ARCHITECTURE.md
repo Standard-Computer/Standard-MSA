@@ -304,9 +304,22 @@ shell, so **the nav is not a file any more**:
   credential has to be used, not merely checked, so it is stored encrypted
   instead (§ Stored credentials). `CRON_SECRET` and the webhook signing
   secrets have not moved and remain env-only.
-- **Cron:** `GET /api/cron/*` guarded by `CRON_SECRET` (liveness checks,
-  send sweeps, notice sweeps). Self-host scheduling via container cron or
-  host crontab; compose ships a sensible default.
+- **Cron:** four routes — `GET /api/cron/email`, `/api/cron/webhooks`,
+  `/api/cron/reminders` (SHA-5898) and `/api/cron/liveness` — each guarded by
+  the one shared `cronGuard()` in `src/lib/cron/guard.ts`: 503 when
+  `CRON_SECRET` is unset, constant-time bearer comparison, 401 otherwise.
+  `/api/cron/liveness` additionally accepts `?secret=` for the crontab form
+  it has published since SHA-2957.
+
+  **Scheduling is in-process by default** (SHA-5898 / GH #52 § 3).
+  `src/instrumentation.ts` starts a five-minute timer in the Node runtime
+  only, running the same functions three of those routes call — the email
+  queue, the webhook sweep and the reminder sweep. Liveness is excluded on
+  purpose: it needs the request's own origin. `DISABLE_INTERNAL_SCHEDULER=1`
+  turns the timer off for installs that prefer their own cron, and the routes
+  keep working either way. Each tick is serialized (SQLite has one writer)
+  and records its outcome on the `SchedulerState` singleton, which Settings →
+  Email renders as "Scheduled jobs".
 - **API:** `/api/v1/*` with `Authorization: Bearer <api key>`; create
   recipient+send, read status/events, list documents.
 

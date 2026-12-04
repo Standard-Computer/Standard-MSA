@@ -35,6 +35,12 @@ type Db = Prisma.TransactionClient;
  * also not a `send.sent` — a reminder is not a new send, and a PSA counting
  * both would double-count every nagged agreement.
  *
+ * `send.reminder_stopped` (Part B) is the recipient opting out of further
+ * reminders for ONE send. It reports no status change either, and it is
+ * emphatically not a `send.declined`: a subscriber that treated it as one
+ * would mark an agreement as refused by somebody who only asked for fewer
+ * emails.
+ *
  * Asserted to cover SEND_EVENT_TYPES in tests/api/webhook-events.test.ts, so
  * a future send event type cannot reach the trail with no webhook to carry it.
  */
@@ -49,6 +55,7 @@ export const WEBHOOK_EVENT_TYPES = [
   "send.declined",
   "send.bounced",
   "send.reminder_sent",
+  "send.reminder_stopped",
   "document.published",
 ] as const;
 

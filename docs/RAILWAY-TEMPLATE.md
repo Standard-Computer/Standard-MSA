@@ -63,7 +63,29 @@ healthcheck, replica count, restart policy) and nothing else.
 | Volume | 1 GB mounted at `/app/data` | §1 |
 | Public domain | **Generate a domain**, **target port `8080`** | Without it the service is Unexposed and there is no front end to reach — this is why nothing was visible on the first attempt. The target port is **not** `3000`; see §2.1 |
 | Healthcheck | `/api/health` (from `railway.json`) | The one path that answers `200` in every state; `/` and `/login` redirect on an unclaimed instance |
-| Replicas | 1 (from `railway.json`) | §1 |
+| Replicas | 1 (from `railway.json`) | §1, and §2.2 — the in-process scheduler depends on it |
+
+### 2.2 One replica is what makes the built-in scheduler safe
+
+The app runs its own five-minute timer for the email retry queue, the webhook
+deliveries and the MSA reminder sweep (SHA-5898 / GH #52 § 3). **That is the
+only reason those jobs run at all on a one-click install** — the template has
+no cron service, the image just runs `node server.js`, and before this an
+operator who never wired an external cron silently got no mail retries and no
+webhook deliveries.
+
+`railway.json` pins `"numReplicas": 1`, which is what keeps one timer in the
+world. **Do not scale this service above one replica.** Each replica would run
+its own timer against the same SQLite file: the reminder ledger's unique index
+would still refuse a second email per reminder step, but the sweeps would
+contend for SQLite's single writer and the liveness monitor would double its
+probes. If an install genuinely needs more than one replica it needs Postgres
+and external cron — set `DISABLE_INTERNAL_SCHEDULER=1` and drive
+`/api/cron/*` yourself (see `docs/SELF-HOSTING.md` § Scheduled jobs).
+
+No variable is needed for the default case: the timer is on unless
+`DISABLE_INTERNAL_SCHEDULER=1` is set, and it needs no `CRON_SECRET`.
+Settings → Email → **Scheduled jobs** shows the last run.
 
 ### 2.1 The public domain's target port is `8080`, not `3000`
 
@@ -128,7 +150,11 @@ Railway's reference variable so it tracks the generated domain.
 Everything else in `.env.example` is optional and belongs in the app's own
 Settings screens or in variables the operator adds later: email provider keys,
 `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `VISIT_IP_HASH_SALT`,
-`API_RATE_LIMIT_PER_MINUTE`.
+`API_RATE_LIMIT_PER_MINUTE`, `DISABLE_INTERNAL_SCHEDULER`.
+
+`DISABLE_INTERNAL_SCHEDULER` is deliberately **not** in the template: unset is
+the correct value for a one-click deploy, and setting it would switch off the
+only thing running the queue sweeps (§2.2).
 
 **`OPERATOR_PASSWORD` is deliberately NOT in the template.** See §3.
 
@@ -219,6 +245,13 @@ Run against a **fresh** deploy of the published template:
    still there and `/login` accepts the same password — proving the volume is
    mounted and the credential outlived the container.
 7. **Public surfaces.** `/legal` loads without a session.
+8. **The scheduler is alive.** The deploy log carries one
+   `[scheduler] on: email queue, webhook deliveries and reminder sweep every 5 minutes`
+   line. Within five minutes of boot, Settings → Email → **Scheduled jobs**
+   stops saying "has not completed its first run yet" and shows a UTC
+   timestamp plus a per-job line. This is the step that proves §2.2 — a
+   template deploy where it never changes has a dead scheduler, and reminders
+   would silently never fire.
 
 Record the deployment id and the first lines of the deploy log on the lane
 card. Steps 3–6 are the ones that fail if the volume or the domain is missing,

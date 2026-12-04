@@ -19,6 +19,8 @@
 //                            StannpSettings, StannpTemplateMap
 //   SHA-5898 reminders    -> ReminderPolicy, ReminderStep, SendReminder, plus
 //                            Send.reminderEnabledAt / Send.reminderStopMode
+//   SHA-5898 Part B       -> SchedulerState (the in-process scheduler's
+//                            "last ran" readout; one singleton row)
 // Schema changes are add-only (company standing bar).
 
 generator client {
@@ -214,6 +216,44 @@ model MonitorState {
   updatedAt           DateTime  @updatedAt
 }
 
+/**
+ * "Did the scheduler actually run?" — one row, overwritten every tick
+ * (SHA-5898 / GH #52 § 3). Singleton, same convention as MonitorState and
+ * LegalSettings: a missing row resolves to "never ran" and the first tick
+ * creates it.
+ *
+ * #52 § 3 asks for this by name: the failure mode to design against is a
+ * reminder feature that silently never fires, and an operator cannot tell a
+ * live scheduler from a dead one without a timestamp. The readout is on
+ * Settings → Email (Part C owns the Reminders panel), via the accessor in
+ * src/lib/scheduler/state.ts.
+ *
+ * NOT a history table. One row, not one per tick: a tick every five minutes
+ * is ~105k rows a year, and the question an operator has is "is it alive
+ * right now", not "what did it do in March". The per-job counts a tick
+ * produced are already durable in the things it wrote — the email queue's
+ * attempts, the webhook deliveries, the SendReminder ledger.
+ *
+ * `lastDetail` is a one-line per-job summary (`reminders sent=2 skipped=1`).
+ * No secrets reach it: the jobs return count objects, and a job that threw
+ * contributes its error MESSAGE only, truncated — provider error strings are
+ * redacted against the resolved secrets where they are stored (queue.ts
+ * recordFailure), never re-handled here.
+ */
+model SchedulerState {
+  id          Int       @id @default(autoincrement())
+  lastTickAt  DateTime?
+  /** How long the last tick took, milliseconds. */
+  lastTickMs  Int?
+  lastOutcome String? // ok|partial|failed
+  lastDetail  String?
+  /** internal = the in-process timer; cron = an external GET /api/cron/*. */
+  lastSource  String?
+  /** Ticks recorded since this install started counting. */
+  tickCount   Int       @default(0)
+  updatedAt   DateTime  @updatedAt
+}
+
 // ── Recipients and sends (SHA-2959) ─────────────────────────────────────────
 
 model Recipient {
@@ -271,10 +311,12 @@ model SendEvent {
   id         Int      @id @default(autoincrement())
   sendId     Int
   send       Send     @relation(fields: [sendId], references: [id])
-  // `reminder_sent` (SHA-5898) is in this vocabulary and has NO status
-  // effect: see EVENT_STATUS in src/lib/sends/lifecycle.ts. The list here and
+  // `reminder_sent` and `reminder_stopped` (SHA-5898) are in this vocabulary
+  // and have NO status effect: see EVENT_STATUS in src/lib/sends/lifecycle.ts.
+  // `reminder_stopped` is the recipient opting out of reminders for this one
+  // send and is NOT a decline — the agreement is still open. The list here and
   // SEND_EVENT_TYPES there are asserted to match in tests/sends/lifecycle.test.ts.
-  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced|reminder_sent
+  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced|reminder_sent|reminder_stopped
   occurredAt DateTime @default(now())
   ip         String?
   userAgent  String?
@@ -373,8 +415,17 @@ model SendReminder {
   stepId     Int
   step       ReminderStep @relation(fields: [stepId], references: [id])
   dueAt      DateTime // sentAt + dayOffset * 24h, as decided at fire time
-  status     String // sent|skipped
-  reason     String? // SkipReason when skipped; NULL when sent
+  // pending|sent|skipped. `pending` is the CLAIM Part B's sweep writes
+  // before it mails anything, finalised to `sent` or `skipped` in the same
+  // transaction as the `reminder_sent` event. It exists because the only
+  // ordering that satisfies #52's "one email even with two overlapping
+  // sweeps" is claim-then-send: with send-then-record, two ticks that both
+  // decide day 3 is due both mail the recipient and only the second INSERT
+  // fails. A row left in `pending` is a tick that died mid-flight — it
+  // permanently spends that ONE step, visibly, rather than risking a second
+  // email for a reminder that may already have gone out.
+  status     String
+  reason     String? // SkipReason when skipped; NULL when sent or pending
   outboundId String? // EmailOutbound.id (uuid) when status = sent
   createdAt  DateTime     @default(now())
 

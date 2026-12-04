@@ -480,6 +480,21 @@ const PUBLIC_ACTION_GUARDS: readonly PublicActionGuard[] = [
       "apply before the token reaches a lookup; acceptSend/declineSend resolve " +
       "it and refuse an unknown one.",
   },
+  {
+    file: "src/app/msa/[token]/stop-reminders/actions.ts",
+    mechanism: "isSendTokenShape",
+    because:
+      'SHA-5898 / GH #52 Part B: "Stop these reminders". The SAME send token ' +
+      "as the sibling accept/decline actions, and deliberately no second " +
+      "token scheme — the recipient reading the reminder already holds the " +
+      "token that can accept the agreement, so a separate signed opt-out " +
+      "token would add key management and another value to leak while " +
+      "protecting nothing that is not already in the same email. The shape " +
+      "check is the gate here; stopRemindersForSend() resolves the token and " +
+      "refuses an unknown one, and its blast radius is ONE send's " +
+      "reminderEnabledAt — never the install-wide ReminderPolicy, which is " +
+      "the operator's.",
+  },
 ];
 
 const posix = (file: string): string => file.split(path.sep).join("/");
