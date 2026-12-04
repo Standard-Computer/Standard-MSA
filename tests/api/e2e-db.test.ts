@@ -331,6 +331,142 @@ test("deliver:false skips email entirely; a bad payload is a typed 422", async (
   assert.equal(empty.status, 422);
 });
 
+// ── The structured address is ADD-ONLY (SHA-5899 / GH #54 § A4) ────────────
+
+test("both create endpoints accept the structured address, and store it", async () => {
+  const contactRes = await contactsRoute.POST(
+    request("POST", "/contacts", {
+      body: {
+        email: "postal@mail.shadowpsa.com",
+        name: "Dana Reyes",
+        address: "100 Main St, Springfield, IL 62701",
+        addressLine1: "100 Main St",
+        addressLine2: "Suite 4",
+        city: "Springfield",
+        state: "IL",
+        postalCode: "62701",
+        country: "us",
+      },
+    }),
+  );
+  assert.equal(contactRes.status, 201);
+  const contact = await json(contactRes);
+  assert.equal(contact.addressLine1, "100 Main St");
+  assert.equal(contact.addressLine2, "Suite 4");
+  assert.equal(contact.city, "Springfield");
+  assert.equal(contact.state, "IL");
+  assert.equal(contact.postalCode, "62701");
+  assert.equal(contact.country, "US", "the stored country is upper-cased");
+  assert.equal(
+    contact.address,
+    "100 Main St, Springfield, IL 62701",
+    "the free-text address is untouched by the structured one",
+  );
+
+  // Read back through GET, so this is the stored row and not an echo of the
+  // request: an endpoint that accepts a field and cannot show it leaves "did
+  // that save?" unanswerable, which is why the response carries them.
+  const listed = await json(
+    await contactsRoute.GET(request("GET", "/contacts?email=postal@mail.shadowpsa.com")),
+  );
+  assert.equal(listed.contacts[0].city, "Springfield");
+  assert.equal(listed.contacts[0].country, "US");
+
+  // POST /sends takes the same six, and freezes the tokens they fill.
+  const sendRes = await sendsRoute.POST(
+    request("POST", "/sends", {
+      body: {
+        email: "postal-send@mail.shadowpsa.com",
+        company: "Reyes Dental",
+        addressLine1: "22 Bay Road",
+        city: "Lincoln",
+        state: "NE",
+        postalCode: "68502",
+        country: "US",
+        deliver: false,
+      },
+    }),
+  );
+  assert.equal(sendRes.status, 201);
+  const send = await json(sendRes);
+  assert.equal(send.contact.city, "Lincoln");
+  assert.equal(send.contact.postalCode, "68502");
+
+  const stored = await prisma.send.findUniqueOrThrow({ where: { id: send.id } });
+  const frozen = JSON.parse(stored.mergedVarsJson) as Record<string, string>;
+  assert.equal(frozen.client_city, "Lincoln");
+  assert.equal(frozen.client_state, "NE");
+  assert.equal(frozen.client_zip, "68502");
+  // No free text was sent, so the composed line is what `{{client_address}}`
+  // will print — the fallback, never an overwrite.
+  assert.equal(frozen.client_address, "22 Bay Road, Lincoln, NE 68502, US");
+});
+
+test("omitting the structured address behaves exactly as it did before it existed", async () => {
+  // The add-only half, and the one a reviewer should care about: the tolerant
+  // bar is `{"email": "x@y.com"}` alone, and six new fields must not have
+  // made anything required, rejected or defaulted.
+  const res = await sendsRoute.POST(
+    request("POST", "/sends", { body: { email: "plain@mail.shadowpsa.com", deliver: false } }),
+  );
+  assert.equal(res.status, 201);
+  const send = await json(res);
+  for (const field of ["addressLine1", "addressLine2", "city", "state", "postalCode", "country"]) {
+    assert.equal(send.contact[field], null, `${field} must read as not captured, not ""`);
+  }
+  // In particular NO country was defaulted. GH #54 defaults `US` only where a
+  // US-region letter is actually built, not at intake.
+  assert.equal(send.contact.country, null);
+
+  const stored = await prisma.send.findUniqueOrThrow({ where: { id: send.id } });
+  const frozen = JSON.parse(stored.mergedVarsJson) as Record<string, string>;
+  for (const token of ["client_city", "client_state", "client_zip", "client_address"]) {
+    assert.equal(token in frozen, false, `${token} must be omitted, not frozen as ""`);
+  }
+
+  // And an unknown key is still stripped rather than refused, so a caller
+  // that sends a field this version does not know is not broken by it.
+  const tolerant = await contactsRoute.POST(
+    request("POST", "/contacts", {
+      body: { email: "tolerant@mail.shadowpsa.com", addressLine9: "nope" },
+    }),
+  );
+  assert.equal(tolerant.status, 201);
+});
+
+test("POST /contacts normalises what it stores, like the send flow always did", async () => {
+  // The root-cause half of the country case above. This endpoint handed its
+  // request body to `upsertRecipient` untouched, so it stored untrimmed
+  // values and a lower-case country — against a published schema that says
+  // the column holds an upper-cased code. `upsertRecipient` is documented as
+  // the ONE write path for Recipient, so it normalises there and both doors
+  // now agree.
+  //
+  // The email itself is sent WITHOUT surrounding whitespace, because this
+  // endpoint refuses a padded address at the zod layer (`z.email()`) with a
+  // 422 before any of this runs — a stricter rule than the operator form's,
+  // and the right one for an integration. Mixed case is the canonicalisation
+  // that does reach the column.
+  const res = await contactsRoute.POST(
+    request("POST", "/contacts", {
+      body: {
+        email: "Untrimmed@Mail.ShadowPSA.com",
+        name: "  Dana Reyes  ",
+        city: "\tSpringfield ",
+        state: "  ",
+        country: "us",
+      },
+    }),
+  );
+  assert.equal(res.status, 201);
+  const contact = await json(res);
+  assert.equal(contact.email, "untrimmed@mail.shadowpsa.com", "one person is one row");
+  assert.equal(contact.name, "Dana Reyes");
+  assert.equal(contact.city, "Springfield");
+  assert.equal(contact.state, null, "whitespace-only is not captured, so the column stays NULL");
+  assert.equal(contact.country, "US");
+});
+
 // ── Documents and publish ───────────────────────────────────────────────────
 
 test("documents list, versions, publish idempotence", async () => {

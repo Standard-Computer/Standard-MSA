@@ -82,6 +82,7 @@ aliasModule("next/link", {
 let prisma: typeof import("../../src/lib/db").prisma;
 let keys: typeof import("../../src/lib/api/keys");
 let sends: typeof import("../../src/lib/sends/sends");
+let fields: typeof import("../../src/lib/sends/fields");
 let list: typeof import("../../src/lib/sends/list");
 let noSend: typeof import("../../src/lib/sends/noSend");
 let selection: typeof import("../../src/lib/sends/selection");
@@ -166,6 +167,7 @@ before(async () => {
   prisma = (await import("../../src/lib/db")).prisma;
   keys = await import("../../src/lib/api/keys");
   sends = await import("../../src/lib/sends/sends");
+  fields = await import("../../src/lib/sends/fields");
   list = await import("../../src/lib/sends/list");
   noSend = await import("../../src/lib/sends/noSend");
   selection = await import("../../src/lib/sends/selection");
@@ -248,12 +250,12 @@ async function seedContact(input: {
   company?: string;
 }): Promise<number> {
   const row = await sends.upsertRecipient({
+    // Spread the empty input rather than listing every column: SHA-5899 added
+    // six, and a fixture that lists them is one more place to forget one.
+    ...fields.EMPTY_RECIPIENT_INPUT,
     email: input.email,
     fullName: input.name ?? "",
     companyName: input.company ?? "",
-    legalName: "",
-    address: "",
-    phone: "",
   });
   return row.id;
 }

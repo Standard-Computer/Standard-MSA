@@ -185,6 +185,101 @@ test("the Reminded figure is independent of every funnel rung", () => {
   assert.equal(REMINDED_LABEL, "Reminded");
 });
 
+// ── The letter events have NO status effect (SHA-5899 / GH #54) ────────────
+//
+// Same delicate property as the reminder events above, and the same reason:
+// `rollUpStatus` is the REBUILD path the acceptance snapshot uses, so an
+// event landing in a trail must leave it byte-identical or the same agreement
+// rebuilds to a different status than it was accepted at.
+//
+// The specific lies these guard against are named per assertion: a letter is
+// not a second `sent`, and Stannp's "delivered" is not this install's.
+
+test("letter_created and letter_status declare no status, from every status", () => {
+  for (const type of ["letter_created", "letter_status"] as const) {
+    assert.equal(statusForEvent(type), null, `${type} must declare no status`);
+    for (const status of SEND_STATUSES) {
+      assert.equal(
+        advanceStatus(status, type),
+        status,
+        `${type} must not move a send at ${status}`,
+      );
+    }
+    // Identity means identity: it does not heal an unrecognised value either.
+    assert.equal(advanceStatus("nonsense", type), "nonsense");
+  }
+});
+
+test("a mailed send rolls up IDENTICALLY to the same trail without the letter", () => {
+  // Stated as an equality rather than as expected statuses: whatever the
+  // roll-up produces, letters are invisible to it. Interleaved everywhere
+  // that matters, including after the terminal event.
+  const cases: string[][] = [
+    ["created", "sent", "accepted"],
+    ["created", "sent", "delivered", "opened", "accepted"],
+    ["created", "sent", "declined"],
+    ["created", "sent", "bounced"],
+    ["created", "sent"],
+    ["created"],
+  ];
+  for (const types of cases) {
+    const clean = rollUpStatus(trail(...types));
+    const mailed = rollUpStatus(
+      trail(
+        "letter_created",
+        ...types.flatMap((t) => [t, "letter_created", "letter_status"]),
+      ),
+    );
+    assert.equal(mailed, clean, `[${types.join(", ")}] must roll up the same with a letter in it`);
+  }
+  // Spelled out for the two tempting mistakes. A letter about an accepted
+  // agreement leaves it accepted...
+  assert.equal(
+    rollUpStatus(trail("created", "sent", "accepted", "letter_created", "letter_status")),
+    "accepted",
+  );
+  // ...and a letter about a send whose EMAIL bounced leaves it bounced. Were
+  // `letter_created` a `sent`, our own action would hide the bounce.
+  assert.equal(
+    rollUpStatus(trail("created", "sent", "bounced", "letter_created")),
+    "bounced",
+    "posting a letter must not paper over a bounced email",
+  );
+  // And `letter_status` is not `delivered`: Stannp's delivered is an envelope
+  // at an address, this column's is an email at a mail server. A send only
+  // ever mailed on paper has not been delivered by email.
+  assert.equal(rollUpStatus(trail("created", "letter_created", "letter_status")), "created");
+});
+
+test("the letter events are NOT funnel rungs and inflate no figure", () => {
+  for (const type of ["letter_created", "letter_status"]) {
+    assert.equal(
+      (FUNNEL_STAGES as readonly string[]).includes(type),
+      false,
+      `${type} must not be a funnel stage`,
+    );
+  }
+  const funnel = funnelFor([
+    { events: trail("created", "letter_created", "letter_status", "letter_status") },
+    { events: trail("created", "sent", "letter_created") },
+  ]);
+  assert.equal(funnel.total, 2);
+  assert.equal(funnel.sent, 1, "a letter is not a send");
+  assert.equal(funnel.delivered, 0, "a letter's status is not an email delivery");
+  assert.equal(funnel.accepted, 0);
+
+  // Nor are they reminders — `reminderCountFor` counts `reminder_sent` and
+  // nothing else, so a mailed send does not read as a chased one.
+  assert.equal(
+    reminderCountFor({ events: trail("created", "sent", "letter_created", "letter_status") }),
+    0,
+  );
+  assert.equal(
+    remindedSendCount([{ events: trail("created", "sent", "letter_created") }]),
+    0,
+  );
+});
+
 test("the SendEvent vocabulary matches prisma/schema.prisma's documented comment", () => {
   // The two lists are mirrors of each other and nothing but a reader's
   // discipline kept them in step before this (SHA-5898 found them already

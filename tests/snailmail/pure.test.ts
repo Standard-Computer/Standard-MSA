@@ -49,6 +49,13 @@ test("every client_* and signer field the constant lists is one recipientMergeVa
   // advertises but the app never sends is a blank on a posted letter.
   // Measured against the live resolver with every input filled, which is the
   // only call that emits the full set.
+  //
+  // NO `as Parameters<…>` cast on this fixture, deliberately. It carried one
+  // until SHA-5899, and the cast is what let six new RecipientInput fields
+  // reach `recipientMergeVars` as `undefined` — a TypeError at runtime in
+  // this very test, where a typed object would have reded at `tsc` with the
+  // field names in the message. A fixture that lies about its type tests the
+  // lie.
   const emitted = recipientMergeVars({
     fullName: "Ada Lovelace",
     companyName: "Northwind Ltd",
@@ -56,7 +63,13 @@ test("every client_* and signer field the constant lists is one recipientMergeVa
     address: "1 Analytical Way",
     email: "ada@northwind.example",
     phone: "+1 555 0100",
-  } as Parameters<typeof recipientMergeVars>[0]);
+    addressLine1: "1 Analytical Way",
+    addressLine2: "Difference Wing",
+    city: "Northwind",
+    state: "NW",
+    postalCode: "00001",
+    country: "GB",
+  });
 
   const advertised = names().filter((n) => n.startsWith("client_") || n === "signer_name");
   assert.ok(advertised.length >= 7, `expected the client token set, found ${advertised.length}`);
