@@ -46,6 +46,35 @@ export const COPY_EMAILS_PATH = "/sends/emails";
 export const COPY_NO_SEND_EMAILS_PATH = "/sends/contacts/emails";
 
 /**
+ * Where bulk "Send now" confirms before it sends (SHA-5945 / GH #51 §1).
+ *
+ * A SECOND destination for the SAME form, reached by a submit button's
+ * `formAction` — which is why it is a path here beside the one above rather
+ * than a form of its own. One form means one selection: the row checkboxes
+ * and the all-that-match box are read identically by both screens, so "Copy
+ * emails" and "Send now" can never disagree about what was selected, and
+ * neither needs JavaScript.
+ *
+ * A PAGE, not a server action, for the three reasons at the top of
+ * src/app/sends/emails/page.tsx — and here the first one is the whole point:
+ * the confirm step is a READ. Nothing is sent until the operator submits the
+ * form that screen renders.
+ */
+export const SEND_NOW_PATH = "/sends/send-now";
+
+/**
+ * How many sends one bulk "Send now" will mail.
+ *
+ * GH #51's own number ("a cap per action (e.g. 200)"), and it is a REFUSAL
+ * above the cap rather than a chunk: `resolveSendSelection` names both
+ * numbers and tells the operator to narrow the filter. 200 sequential
+ * provider round-trips is already the long end of what a single request
+ * should own, and the set above it is a filter that has not been narrowed
+ * yet.
+ */
+export const SEND_NOW_LIMIT = 200;
+
+/**
  * How many addresses "Copy emails" will resolve in one go.
  *
  * A "select all that match" selection is bounded only by the filter, so the

@@ -111,6 +111,18 @@ test("matching is segment-wise, so a prefix cannot smuggle a path through", () =
   assert.equal(matchesPattern("/", "/sends"), false);
 });
 
+test("a literal /sends/<word> screen is not swallowed by /sends/[id]", () => {
+  // `[id]` matches any single segment, so these two screens exist only
+  // because they are listed BEFORE it — registry order is load-bearing, and
+  // the thing worth asserting is the verdict rather than the index. Both
+  // classify as operator screens either way, which is exactly why a silent
+  // reorder would go unnoticed without this: the pattern is the tell.
+  assert.equal(classifyPath("/sends/emails").pattern, "/sends/emails");
+  assert.equal(classifyPath("/sends/send-now").pattern, "/sends/send-now");
+  // And the general entry still owns a real id.
+  assert.equal(classifyPath("/sends/12").pattern, "/sends/[id]");
+});
+
 test("the specific evidence entry wins over the general /sends/[id] entry", () => {
   // Registry order is load-bearing; assert it rather than trusting it.
   const evidence = SURFACES.findIndex((s) => s.pattern === "/sends/[id]/evidence");
