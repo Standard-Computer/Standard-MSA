@@ -32,7 +32,7 @@ function send(retiredAt: Date | null, acceptance: object | null) {
   };
 }
 
-const IN_FORCE = { slug: "msa", title: "Managed Services Agreement", kind: "msa" };
+const IN_FORCE = { slug: "msa", title: "Master Service Agreement", kind: "msa" };
 
 test("isSupersededSend is exactly `the document is retired` — both polarities", () => {
   assert.equal(isSupersededSend(send(null, null)), false);
@@ -62,7 +62,7 @@ test("the refusal names the replaced agreement AND the one now in force", () => 
   const message = supersededLinkMessage(send(RETIRED, null), IN_FORCE);
   assert.match(message, /Coastal Networks MSA/, "it names what was replaced");
   assert.match(message, /no longer valid/, "it says the link is dead");
-  assert.match(message, /Managed Services Agreement/, "it names the replacement");
+  assert.match(message, /Master Service Agreement/, "it names the replacement");
   assert.match(message, /\/legal\/msa/, "and where to read it");
   assert.match(message, /MSA currently in force/);
 });

@@ -306,7 +306,7 @@ async function superseding(): Promise<Fixture> {
   await publish(coastal.slug, coastal.versionId);
   const send = await sendTo(coastal.versionId, "prospect@example.test");
 
-  const replacement = await draft("msa", "Managed Services Agreement", "msa");
+  const replacement = await draft("msa", "Master Service Agreement", "msa");
   await publish(replacement.slug, replacement.versionId, { retirePrevious: true });
 
   // The supersede really happened, at the schema level, before anything below
@@ -354,7 +354,7 @@ test("AC1/AC2: superseding replaces the signing page with a message naming the r
     `a voided link must render NO signing panel, got ${JSON.stringify(after.components)}`,
   );
   assert.match(after.text, /has been replaced and this signature link is no longer valid/);
-  assert.match(after.text, /Managed Services Agreement/, "the message names what is in force");
+  assert.match(after.text, /Master Service Agreement/, "the message names what is in force");
   assert.match(after.text, /Nothing has been agreed to/);
   assert.ok(
     after.hrefs.includes("/legal/msa"),
@@ -391,7 +391,7 @@ test("AC3: posting to the accept action against a superseded MSA writes no Accep
   // ok=0 alone is weak — several unrelated failures also redirect ok=0 — so
   // the message is asserted as the supersede refusal specifically.
   assert.match(message(target), /has been replaced and this signature link is no longer valid/);
-  assert.match(message(target), /Managed Services Agreement/);
+  assert.match(message(target), /Master Service Agreement/);
 
   // AND NOTHING WAS WRITTEN. The half a refusal quietly gets wrong.
   assert.equal(
@@ -511,7 +511,7 @@ test("AC5: a signature taken before the supersede survives it, and its link stil
   const before = await prisma.acceptanceRecord.findUniqueOrThrow({ where: { sendId: signed.id } });
 
   // Now supersede it.
-  const replacement = await draft("msa", "Managed Services Agreement", "msa");
+  const replacement = await draft("msa", "Master Service Agreement", "msa");
   await publish(replacement.slug, replacement.versionId, { retirePrevious: true });
 
   // The record is byte-for-byte the same row — this change adds no write to
@@ -558,7 +558,7 @@ test("AC6: BAA and Website Terms links are untouched by an MSA supersede", async
   // Publish an MSA, then supersede it. Neither event is about the other kinds.
   const coastal = await draft("coastal-msa", "Coastal Networks MSA", "msa");
   await publish(coastal.slug, coastal.versionId);
-  const replacement = await draft("msa", "Managed Services Agreement", "msa");
+  const replacement = await draft("msa", "Master Service Agreement", "msa");
   await publish(replacement.slug, replacement.versionId, { retirePrevious: true });
 
   for (const [label, doc, send] of [

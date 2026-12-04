@@ -26,7 +26,7 @@ it runs in production.
 - **Authoring built in** — the `/documents` screen creates, drafts,
   previews and publishes your documents, with MSA, HIPAA BAA and website
   terms starter templates so a fresh install is never empty. The MSA starter
-  is a full managed-services agreement contributed to the project, not a
+  is a full Master Service Agreement contributed to the project, not a
   sketch — so the commercial terms in it (escalator, early-termination
   charge, late-payment interest, emergency rate) arrive as *editable draft
   defaults* that are somebody else's figures. See

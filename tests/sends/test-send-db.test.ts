@@ -163,7 +163,7 @@ beforeEach(async () => {
   const msa = await prisma.legalDocument.create({
     data: {
       slug: "msa",
-      title: "Managed Services Agreement",
+      title: "Master Service Agreement",
       kind: "msa",
       versions: {
         create: {
@@ -584,7 +584,7 @@ test("a successful test redirects back to the preview, naming the subject", asyn
   const send = await seed("dana@example.test");
   const result = await runAction({ sendId: String(send.id), testTo: "ops@example.test" });
   assert.equal(result.path, `/sends/${send.id}/preview`);
-  assert.match(result.message, /^Test sent: “\[TEST\] Managed Services Agreement from Standard Computer”\./);
+  assert.match(result.message, /^Test sent: “\[TEST\] Master Service Agreement from Standard Computer”\./);
   assert.match(result.message, /nothing went to dana@example\.test/);
   // The subject quoted back is the one that was stored.
   const row = await testOutbound();

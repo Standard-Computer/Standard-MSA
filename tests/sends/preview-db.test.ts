@@ -154,7 +154,7 @@ beforeEach(async () => {
   const msa = await prisma.legalDocument.create({
     data: {
       slug: "msa",
-      title: "Managed Services Agreement",
+      title: "Master Service Agreement",
       kind: "msa",
       versions: {
         create: {
@@ -322,7 +322,7 @@ test("the preview is the recipient's rendered copy, with the frozen merge variab
   const id = await seed("dana@example.test", { events: ["sent"] });
   const { text, html } = await renderPreview(id);
 
-  assert.match(text, /Managed Services Agreement/);
+  assert.match(text, /Master Service Agreement/);
   assert.match(text, /prepared for Dana Reyes/);
   // The agreement body itself, MERGED. `{{client_name}}` resolves through
   // recipientMergeVars to the person's name, from the variables frozen onto
@@ -582,7 +582,7 @@ test("the screen shows the composed test email, and it is not the live link", as
     const send = await prisma.send.findUniqueOrThrow({ where: { id } });
     const { text } = await renderPreview(id);
 
-    assert.match(text, /\[TEST\] Managed Services Agreement/);
+    assert.match(text, /\[TEST\] Master Service Agreement/);
     assert.match(text, /This is a test\. Nothing was sent to dana@example\.test\./);
     assert.ok(
       text.includes(`${process.env.APP_BASE_URL}/sends/${id}/preview`),

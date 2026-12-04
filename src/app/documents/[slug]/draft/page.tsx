@@ -8,6 +8,11 @@ import { pageOrigin } from "@/lib/http/pageOrigin";
 import { mspValuesFrom } from "@/lib/legal/embedAssemble";
 import { embedCss, renderEmbedBody } from "@/lib/legal/embedDocument";
 import { legalSettings } from "@/lib/legal/settings";
+import {
+  CURRENT_AGREEMENT_NAME,
+  RETIRED_AGREEMENT_NAME,
+  carriesRetiredAgreementName,
+} from "@/lib/legal/retiredNames";
 import { TEMPLATE_DISCLAIMER } from "@/lib/legal/templates";
 import { mspTokensFilledBy } from "@/lib/legal/tokenCatalog";
 import { parseVersionDefaults, renderLegalBody } from "@/lib/legal/variables";
@@ -112,6 +117,27 @@ export default async function DraftEditorPage({
                 defaultValue={draft.bodyMarkdown}
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs leading-relaxed"
               />
+              {/* GH #47 §6. The starter text was corrected in code; a draft
+                  made from the OLD starter still carries the old name, and
+                  nothing in this app may rewrite it on the operator's behalf
+                  — a published version is evidence and is never edited, and
+                  a draft is the operator's own text. So the app says so and
+                  leaves the edit to them. Self-clearing: it is read off the
+                  body on every render, so it disappears as soon as the name
+                  is fixed. */}
+              {carriesRetiredAgreementName(draft.bodyMarkdown) ? (
+                <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                  This draft still calls the agreement a{" "}
+                  <strong>“{RETIRED_AGREEMENT_NAME}”</strong>. The bundled starter now
+                  reads <strong>“{CURRENT_AGREEMENT_NAME}”</strong> — MSA stands for
+                  master service agreement — so this text is behind it. Edit the name
+                  above and save, or start a fresh document and import the starter
+                  again to get the corrected wording. Nothing changes for your
+                  clients until you publish: versions you have already published keep
+                  the wording they were published with, which is what makes them
+                  citable.
+                </p>
+              ) : null}
             </div>
             <div>
               <label htmlFor="variables" className="block text-sm font-medium">

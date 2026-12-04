@@ -1,5 +1,5 @@
-// SHA-5802 / GH #35: the bundled default MSA is the contributed Managed
-// Services Agreement, transcribed — and still says what it said.
+// SHA-5802 / GH #35: the bundled default MSA is the contributed Master
+// Service Agreement, transcribed — and still says what it said.
 //
 // tests/legal/debrand.test.ts already holds every starter to the no-leak /
 // deployer's-brand bar, and this file does not repeat it. What it pins is
@@ -31,6 +31,10 @@ import { markdownToEmbedHtml } from "../../src/lib/legal/embedMarkdown";
 import { markdownToPdfBlocks } from "../../src/lib/legal/pdfBlocks";
 import { renderPdf } from "../../src/lib/legal/pdfRender";
 import { mspValuesFrom } from "../../src/lib/legal/embedAssemble";
+import {
+  CURRENT_AGREEMENT_NAME,
+  RETIRED_AGREEMENT_NAME_RE,
+} from "../../src/lib/legal/retiredNames";
 import { STANDARD_MSA_BODY, STANDARD_MSA_DEFAULTS } from "../../src/lib/legal/standardMsa";
 import { STARTER_TEMPLATES, starterTemplate } from "../../src/lib/legal/templates";
 import { GENERIC_PUBLIC, hasRawTokens, renderLegalBody } from "../../src/lib/legal/variables";
@@ -109,16 +113,25 @@ test("the default MSA starter IS this body, and the generic example is gone", ()
     }
   }
 
-  assert.ok(STANDARD_MSA_BODY.startsWith("## Managed Services Agreement\n"));
+  assert.ok(STANDARD_MSA_BODY.startsWith("## Master Service Agreement\n"));
 });
 
 test("the body is the transcription that was reviewed, to the byte", () => {
   // Change the text deliberately and update these two; a drive-by edit fails
   // here rather than reaching a published agreement unnoticed.
-  assert.equal(STANDARD_MSA_BODY.length, 63521);
+  //
+  // UPDATED ONCE, BY GH #47 / SHA-5894 — Sean's rename of the agreement. The
+  // previous pin was 63521 bytes / 81415885b699db8e…; the body lost exactly
+  // 6 characters, which is the whole evidence that the rename touched only
+  // what it was allowed to touch. GH #47 §2 permits three edits to this body
+  // — the heading, the opening sentence and the signature-block sentence —
+  // and "Master Service" is two characters shorter than the name it replaced
+  // at each of the three. 3 × 2 = 6. Any other wording change, anywhere in
+  // 63k characters of contract, would land on a different number.
+  assert.equal(STANDARD_MSA_BODY.length, 63515);
   assert.equal(
     createHash("sha256").update(STANDARD_MSA_BODY).digest("hex"),
-    "81415885b699db8e76ace0c33fc44b0fbf23f4010baf2c4c053fe33e4ec5098b",
+    "766094cba143466891ae5f7877c647663df766e6fba81d9eee91f965b76da403",
   );
 });
 
@@ -571,13 +584,22 @@ test("the whole agreement still downloads as a PDF (#22 holds for this length)",
   assert.ok(!text.includes("[unset:"), "a labelled blank reached the PDF");
 
   // The cover line and the body's own first heading are the same words, in
-  // that order. Before the title fix this PDF read "Master Service Agreement
-  // … Managed Services Agreement" across its first two lines.
-  const name = "Managed Services Agreement";
+  // that order. This assertion pair has now survived the name moving TWICE:
+  // SHA-5802 made the title match the body under the name GH #47 later
+  // retired, and GH #47 moved both onto Sean's ruling, "Master Service
+  // Agreement". What it has always checked is that the two AGREE, so the
+  // direction of the rename never mattered — only that one string names both.
+  const name = CURRENT_AGREEMENT_NAME;
   assert.equal(text.indexOf(name), 0, `the PDF does not open "${name}": ${text.slice(0, 80)}`);
   assert.ok(
     text.indexOf(name, 1) > 0 && text.indexOf(name, 1) < first,
     "the body's own opening heading is not under the cover line",
   );
-  assert.ok(!text.includes("Master Service Agreement"), "the old title reached the PDF");
+  // The retired name, which must not survive anywhere in the rendered bytes.
+  // Asserted against the OLD name: a guard that named the CURRENT title
+  // would contradict the assertion three lines up and fail on every run,
+  // which is what a blind rename of this line produced. The needle comes
+  // from ../../src/lib/legal/retiredNames.ts rather than being spelled out,
+  // for the reason that module gives.
+  assert.doesNotMatch(text, RETIRED_AGREEMENT_NAME_RE, "the pre-GH-#47 title reached the PDF");
 });

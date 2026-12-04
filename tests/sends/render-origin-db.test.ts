@@ -64,7 +64,7 @@ let http: typeof import("../../src/lib/http/requestOrigin");
 
 /** A body that cites where the live terms are published — Part B's will. */
 const BODY = [
-  "## Managed Services Agreement",
+  "## Master Service Agreement",
   "",
   "This agreement is between {{msp_legal_name}} and {{client_name}}.",
   "The current terms are published at {{msp_legal_url}}.",
