@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { AA_NORMAL, AAA_NORMAL, contrast, ratio } from "./_contrast";
+import stockColors from "tailwindcss/colors";
+import ts from "typescript";
+
+import { AA_NORMAL, AAA_NORMAL, contrast, luminance, ratio } from "./_contrast";
 import tailwindConfig, { READABLE_SLATE_TEXT } from "../../tailwind.config";
 import { embedCss, embedDocumentHtml } from "../../src/lib/legal/embedDocument";
 import {
@@ -261,7 +264,10 @@ test("the embed still defaults to light and keeps its theme knobs", () => {
 // AC 4 — the embed palette and the agreement body
 // ──────────────────────────────────────────────────────────────────────
 
-const CSS = embedCss("#1d4ed8");
+/** The operator's accent, as settings.ts validates it: a hex. */
+const ACCENT = "#1d4ed8";
+
+const CSS = embedCss(ACCENT);
 
 /** The declarations inside one `{...}` block, by selector prefix. */
 function block(css: string, selector: string): string {
@@ -357,4 +363,488 @@ test("agreement body copy uses --legal-fg, never a muted tier", () => {
   // AC 2 names table cells explicitly.
   assert.match(block(CSS, ".sm-l-body"), /color:var\(--legal-fg\)/);
   assert.doesNotMatch(block(CSS, ".sm-l-th,.sm-l-td"), /--legal-muted|--legal-faint/);
+});
+
+// ──────────────────────────────────────────────────────────────────────
+// SHA-5892 / GH #49 — the pages that inject this stylesheet onto the app's
+// OPAQUE WHITE body
+//
+// What the tests above cannot see. They measure the light palette against
+// white and the dark palette against #0f172a: each against its OWN surface.
+// The defect Sean reported was the CROSS pair. Four pages render this
+// stylesheet inside the root layout, whose `<body>` is
+// `bg-white text-slate-900`, and the sheet's `html,body{background:...}` is
+// an element selector (0,0,2) that cannot beat Tailwind's `.bg-white` class
+// (0,1,0) — so on a dark-mode OS the surface stayed white while the
+// agreement text resolved to the dark palette's #e2e8f0: 1.23:1, on the page
+// a client is asked to sign, before and after signing.
+//
+// So the tests below resolve the stylesheet THE WAY A BROWSER WOULD for a
+// visitor whose `prefers-color-scheme` is dark, and they take the palette
+// from each page's own source rather than from this file's hopes. A new page
+// that injects the auto form fails them: the GH #19 precedent is that the
+// defence has to catch the next page somebody writes, not only today's four.
+// ──────────────────────────────────────────────────────────────────────
+
+/** Every CALL to `embedCss` in src, with its arguments.
+ *
+ *  Parsed, not grepped. What has to be graded is the ARGUMENT LIST —
+ *  `embedCss(accent)` and `embedCss(accent, { palette: "light" })` are the
+ *  same identifier and opposite behaviours — and a regex over source text
+ *  cannot tell a call from the same words inside a doc comment or a string.
+ *  Both of those exist in this repo: the function's own JSDoc names its call
+ *  shapes. The declaration is not a call and so is absent by construction. */
+function embedCssCallSites(): { rel: string; args: string }[] {
+  const out: { rel: string; args: string }[] = [];
+  for (const file of SRC_FILES) {
+    const body = read(file);
+    if (!body.includes("embedCss")) continue;
+    const source = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const rel = path.relative(ROOT, file);
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.getText(source) === "embedCss") {
+        out.push({ rel, args: node.arguments.map((a) => a.getText(source)).join(", ") });
+      }
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(source, visit);
+  }
+  return out;
+}
+
+const CALL_SITES = embedCssCallSites();
+
+/** The one call that must KEEP both palettes: the standalone frame document,
+ *  which lands in an iframe on the MSP's own site and takes `auto` / `light`
+ *  / `dark` from there. Its theme is the host page's business. */
+const FRAME_CSS_CALL = "src/lib/legal/embedDocument.ts";
+
+/** The pages that render the stylesheet inside the app's white layout. */
+const WHITE_BODY_PAGES = [
+  ["src/app/msa/[token]/page.tsx", "the recipient's signing page"],
+  ["src/app/legal/[slug]/page.tsx", "the public current-version page"],
+  ["src/app/legal/[slug]/[version]/page.tsx", "the public version page"],
+  ["src/app/documents/[slug]/draft/page.tsx", "the operator's draft preview"],
+] as const;
+
+const PINNED_LIGHT = /palette\s*:\s*"light"/;
+
+test("no page outside the embed frame injects the auto-palette stylesheet", () => {
+  assert.ok(
+    CALL_SITES.length >= WHITE_BODY_PAGES.length + 1,
+    `the scanner found ${CALL_SITES.length} embedCss call sites — it is reading nothing`,
+  );
+
+  for (const [file, what] of WHITE_BODY_PAGES) {
+    assert.ok(
+      CALL_SITES.some((s) => s.rel === file),
+      `${what} (${file}) no longer calls embedCss — move this row rather than drop it`,
+    );
+  }
+
+  for (const site of CALL_SITES) {
+    if (site.rel === FRAME_CSS_CALL) continue;
+    assert.match(
+      site.args,
+      PINNED_LIGHT,
+      `${site.rel} injects embedCss(${site.args.trim()}) — a page on the app's white ` +
+        `body must pass { palette: "light" }, or a dark-mode visitor reads #e2e8f0 ` +
+        `on white at ${ratio("#e2e8f0", WHITE)}:1`,
+    );
+  }
+
+  const frame = CALL_SITES.filter((s) => s.rel === FRAME_CSS_CALL);
+  assert.equal(frame.length, 1, "the frame document must build its stylesheet exactly once");
+  assert.doesNotMatch(
+    frame[0].args,
+    PINNED_LIGHT,
+    "the embed frame keeps BOTH palettes — it is a standalone document on somebody " +
+      "else's page and its theme comes from the host, not from us",
+  );
+});
+
+/** The custom properties a browser actually resolves for one visitor.
+ *  These pages set no `data-sm-embed-theme`, so the pinned selectors never
+ *  match and the `prefers-color-scheme` block — same specificity, later in
+ *  the sheet — is what wins when the visitor's OS is dark. */
+function resolvedVars(css: string, opts: { prefersDark: boolean }): Map<string, string> {
+  const resolved = vars(block(css, ":root"));
+  const media = '@media (prefers-color-scheme: dark){:root';
+  if (opts.prefersDark && css.includes(`${media}{`)) {
+    for (const [name, value] of vars(block(css, media))) resolved.set(name, value);
+  }
+  return resolved;
+}
+
+/** The stylesheet a page actually ships, built from the arguments in its own
+ *  source — so a page that asks for the auto palette is measured as the auto
+ *  palette, which is what makes this fail on the unfixed tree. */
+function pageCss(rel: string): string {
+  const site = CALL_SITES.find((s) => s.rel === rel);
+  assert.ok(site, `${rel} does not call embedCss`);
+  return PINNED_LIGHT.test(site.args) ? embedCss(ACCENT, { palette: "light" }) : embedCss(ACCENT);
+}
+
+test("a dark-mode visitor still reads dark agreement text on every white-body page", () => {
+  for (const [file, what] of WHITE_BODY_PAGES) {
+    const css = pageCss(file);
+    const asDarkVisitor = resolvedVars(css, { prefersDark: true });
+    const asLightVisitor = resolvedVars(css, { prefersDark: false });
+
+    // The agreement body. AAA rather than AA: the light palette's own band
+    // is 17.85:1 and this is contract text somebody is signing.
+    const fg = asDarkVisitor.get("--legal-fg")!;
+    assert.ok(
+      contrast(fg, WHITE) >= AAA_NORMAL,
+      `${what}: a dark-mode visitor gets agreement body text ${fg} on the layout's ` +
+        `white body — ${ratio(fg, WHITE)}:1, and WCAG AA's floor is ${AA_NORMAL}:1`,
+    );
+    assert.equal(
+      fg,
+      asLightVisitor.get("--legal-fg"),
+      `${what}: the agreement's colour must not depend on the visitor's OS setting`,
+    );
+
+    // The meta, footer and links that the stylesheet paints on the same page.
+    for (const token of ["--legal-muted", "--legal-faint", "--legal-link"]) {
+      const hex = asDarkVisitor.get(token)!;
+      assert.ok(
+        contrast(hex, WHITE) >= AA_NORMAL,
+        `${what}: ${token} resolves to ${hex} for a dark-mode visitor — ` +
+          `${ratio(hex, WHITE)}:1 on the white body`,
+      );
+    }
+
+    // And the sheet must not declare a surface it cannot win: `html,body`
+    // loses to `.bg-white`, so a `--legal-bg` here only ever desynchronises
+    // the pair that got measured.
+    assert.doesNotMatch(
+      block(css, "html,body"),
+      /background/,
+      `${what}: this stylesheet must not try to paint a surface Tailwind's ` +
+        `bg-white class owns`,
+    );
+  }
+});
+
+// The frame's stylesheet, byte for byte, as it shipped before the
+// pinned-light option existed: captured from `embedCss("#1d4ed8")` at
+// 582a1d0 (SHA-5875, the commit GH #49 was filed against). A golden file
+// rather than an expectation derived from the function under test, because
+// the only thing that can prove the new argument is ADDITIVE is the bytes.
+// Regenerate it deliberately, in the same commit as any change to the
+// shared half of the stylesheet:
+//
+//   node --conditions=react-server --import tsx -e 'import {embedCss} from \
+//     "./src/lib/legal/embedDocument.ts"; process.stdout.write(embedCss("#1d4ed8")+"\n")' \
+//     > tests/ui/_embed-css-default.css
+const DEFAULT_CSS = read(path.join(ROOT, "tests/ui/_embed-css-default.css")).replace(/\n$/, "");
+
+test("embedCss with no options is byte-identical to the stylesheet the frame shipped", () => {
+  assert.equal(embedCss(ACCENT), DEFAULT_CSS);
+  assert.equal(embedCss(ACCENT, {}), DEFAULT_CSS);
+  assert.equal(embedCss(ACCENT, { palette: "auto" }), DEFAULT_CSS);
+
+  // …and the frame's document still carries exactly those bytes, so the
+  // embed tests above are measuring the embed that ships.
+  const doc = embedDocumentHtml({
+    docs: [],
+    introParagraphs: [],
+    footerLines: [],
+    accentColor: ACCENT,
+    theme: "auto",
+    indexHref: "https://x/legal",
+    recordVisits: false,
+  });
+  assert.ok(
+    doc.includes(`<style>${DEFAULT_CSS}</style>`),
+    "the frame document must embed the default stylesheet verbatim",
+  );
+});
+
+test('palette:"light" drops exactly the three rules that can go dark', () => {
+  // EMBED_DARK_VARS, spelled out here rather than imported: #49 forbids
+  // changing the dark palette, which is correct against its own #0f172a
+  // surface and load-bearing for the frame's pinned-dark theme.
+  const DARK_VARS =
+    "--legal-fg:#e2e8f0;--legal-muted:#cbd5e1;--legal-faint:#94a3b8;" +
+    "--legal-rule:#334155;--legal-link:#93c5fd;--legal-bg:#0f172a;";
+
+  const auto = embedCss(ACCENT).split("\n");
+  const pinned = embedCss(ACCENT, { palette: "light" }).split("\n");
+
+  assert.deepEqual(
+    auto.filter((line) => !pinned.includes(line)),
+    [
+      `@media (prefers-color-scheme: dark){:root{${DARK_VARS}}}`,
+      `html[data-sm-embed-theme="dark"]{${DARK_VARS}}`,
+      "html,body{margin:0;padding:0;background:var(--legal-bg);}",
+    ],
+    "pinned light must drop the dark palette and the surface declaration — and " +
+      "nothing else, or the recipient's copy and the embed drift apart",
+  );
+  assert.deepEqual(
+    pinned.filter((line) => !auto.includes(line)),
+    ["html,body{margin:0;padding:0;}"],
+    "pinned light must ADD nothing but the margin reset it kept",
+  );
+  assert.ok(embedCss(ACCENT).includes(DARK_VARS), "the dark palette itself is unchanged");
+});
+
+// ──────────────────────────────────────────────────────────────────────
+// GH #49 — the chrome around the agreement on /msa/[token]
+//
+// Not the palette this time: the Tailwind utilities the signing page and its
+// accept panel draw with. Resolved through the same split tailwind.config.ts
+// makes — `textColor.slate` is remapped, EVERY other utility resolves to
+// stock Tailwind, backgrounds included — so a row below is the colour a
+// browser paints, not the colour the class name suggests.
+// ──────────────────────────────────────────────────────────────────────
+
+const SIGNING_PAGE = "src/app/msa/[token]/page.tsx";
+const ACCEPT_PANEL = "src/components/sends/AcceptPanel.tsx";
+
+/** Tailwind's own default scales, read from the installed package rather
+ *  than transcribed into this file. */
+const STOCK = stockColors as unknown as Record<string, Record<string, string>>;
+
+/** A `text-*` class -> the hex a browser paints, via `theme.textColor`. */
+function textHex(cls: string): string {
+  if (cls === "text-white") return WHITE;
+  const slate = /^text-slate-(\d+)$/.exec(cls);
+  if (slate) {
+    const hex = READABLE_SLATE_TEXT[slate[1]];
+    assert.ok(hex, `the readable ramp does not define ${cls}`);
+    return hex;
+  }
+  const other = /^text-([a-z]+)-(\d+)$/.exec(cls);
+  assert.ok(other, `${cls} is not a text utility this table can resolve`);
+  const hex = STOCK[other[1]]?.[other[2]];
+  assert.ok(hex, `tailwind defines no colour for ${cls}`);
+  return hex;
+}
+
+/** A `bg-*` class -> the hex a browser paints. `theme.extend.colors` is
+ *  deliberately empty, so this is stock slate even where text is not. */
+function bgHex(cls: string): string {
+  if (cls === "bg-white") return WHITE;
+  const m = /^bg-([a-z]+)-(\d+)$/.exec(cls);
+  assert.ok(m, `${cls} is not a background utility this table can resolve`);
+  const hex = STOCK[m[1]]?.[m[2]];
+  assert.ok(hex, `tailwind defines no colour for ${cls}`);
+  return hex;
+}
+
+/** The root layout's default text colour, which everything unpainted
+ *  inherits. The layout is pinned to `bg-white text-slate-900` by the
+ *  "operator app is pinned light" test above. */
+const INHERITED = "text-slate-900";
+
+/** Every text-on-background pair a recipient meets on /msa/[token].
+ *
+ *  Every `markup` string is asserted present in `file`, so a class change
+ *  cannot leave a row here measuring a colour the page has stopped using —
+ *  the failure mode of every hand-written colour table. */
+const SIGNING_PAIRS: {
+  what: string;
+  file: string;
+  markup: string[];
+  text: string;
+  bg: string;
+}[] = [
+  // The page itself.
+  {
+    what: "agreement title",
+    file: SIGNING_PAGE,
+    markup: ['<h1 className="text-2xl font-bold">'],
+    text: INHERITED,
+    bg: "bg-white",
+  },
+  {
+    what: 'the meta line ("v1 · prepared for …")',
+    file: SIGNING_PAGE,
+    markup: ['className="mt-1 text-sm text-slate-500"'],
+    text: "text-slate-500",
+    bg: "bg-white",
+  },
+  {
+    what: "the footer note about forwarding the link",
+    file: SIGNING_PAGE,
+    markup: ['className="mt-10 border-t border-slate-200 pt-4 text-xs text-slate-500"'],
+    text: "text-slate-500",
+    bg: "bg-white",
+  },
+  {
+    what: "the accepted banner",
+    file: SIGNING_PAGE,
+    markup: ['border border-green-300 bg-green-50 p-4 text-sm'],
+    text: "text-green-900",
+    bg: "bg-green-50",
+  },
+  {
+    what: "the declined / superseded banner",
+    file: SIGNING_PAGE,
+    markup: ['border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900'],
+    text: "text-amber-900",
+    bg: "bg-amber-50",
+  },
+  {
+    what: "the accept/decline flash, success",
+    file: SIGNING_PAGE,
+    markup: ['"border-green-300 bg-green-50"'],
+    text: INHERITED,
+    bg: "bg-green-50",
+  },
+  {
+    what: "the accept/decline flash, failure",
+    file: SIGNING_PAGE,
+    markup: ['"border-red-300 bg-red-50"'],
+    text: INHERITED,
+    bg: "bg-red-50",
+  },
+  // The accept panel, which sits on the same white page.
+  {
+    what: "the panel heading",
+    file: ACCEPT_PANEL,
+    markup: ['<h2 className="text-lg font-semibold">'],
+    text: INHERITED,
+    bg: "bg-white",
+  },
+  {
+    what: "the electronic-signature notice",
+    file: ACCEPT_PANEL,
+    markup: ['className="mt-1 text-sm text-slate-600"'],
+    text: "text-slate-600",
+    bg: "bg-white",
+  },
+  {
+    what: "the Accept button, enabled",
+    file: ACCEPT_PANEL,
+    markup: ['className="rounded bg-slate-900 px-5 py-2.5 text-white'],
+    text: "text-white",
+    bg: "bg-slate-900",
+  },
+  {
+    what: "the Accept button, disabled",
+    file: ACCEPT_PANEL,
+    markup: ['disabled:bg-slate-200 disabled:text-slate-900'],
+    text: "text-slate-900",
+    bg: "bg-slate-200",
+  },
+  {
+    what: "the cue saying why Accept is disabled",
+    file: ACCEPT_PANEL,
+    markup: ['<p className="text-slate-600">'],
+    text: "text-slate-600",
+    bg: "bg-white",
+  },
+  {
+    what: "the name field's placeholder",
+    file: ACCEPT_PANEL,
+    markup: ["placeholder:text-slate-400", 'placeholder="Type your full legal name"'],
+    text: "text-slate-400",
+    bg: "bg-white",
+  },
+  {
+    what: "the decline reason's placeholder",
+    file: ACCEPT_PANEL,
+    markup: ["placeholder:text-slate-400", 'placeholder="Not proceeding at this time"'],
+    text: "text-slate-400",
+    bg: "bg-white",
+  },
+  {
+    what: "the Confirm decline button",
+    file: ACCEPT_PANEL,
+    markup: ['className="rounded border border-amber-400 px-3 py-1.5 text-amber-800"'],
+    text: "text-amber-800",
+    bg: "bg-white",
+  },
+  {
+    what: "the decline opener",
+    file: ACCEPT_PANEL,
+    markup: ['className="text-slate-600 underline"'],
+    text: "text-slate-600",
+    bg: "bg-white",
+  },
+];
+
+test("every text pair a recipient sees on the signing page clears AA", () => {
+  for (const pair of SIGNING_PAIRS) {
+    const source = read(path.join(ROOT, pair.file));
+    for (const markup of pair.markup) {
+      assert.ok(
+        source.includes(markup),
+        `${pair.file} no longer contains ${JSON.stringify(markup)} — ` +
+          `"${pair.what}" moved, so this row is measuring a colour the page does not use`,
+      );
+    }
+    const fg = textHex(pair.text);
+    const bg = bgHex(pair.bg);
+    assert.ok(
+      contrast(fg, bg) >= AA_NORMAL,
+      `${pair.what}: ${pair.text} (${fg}) on ${pair.bg} (${bg}) is ${ratio(fg, bg)}:1`,
+    );
+  }
+});
+
+test("the disabled Accept button is readable and still reads as disabled", () => {
+  const panel = read(path.join(ROOT, ACCEPT_PANEL));
+
+  // The pairing Sean saw: white on stock slate-400. `textColor.slate` is
+  // remapped and `bg-slate-*` is not, so it really was #ffffff on #94a3b8.
+  assert.doesNotMatch(
+    panel,
+    /disabled:bg-slate-400/,
+    `the recipient's Accept button must not go back to white on ` +
+      `${bgHex("bg-slate-400")} (${ratio(WHITE, bgHex("bg-slate-400"))}:1)`,
+  );
+  assert.match(panel, /disabled:bg-slate-200 disabled:text-slate-900/);
+
+  const disabledFill = bgHex("bg-slate-200");
+  const enabledFill = bgHex("bg-slate-900");
+  assert.ok(
+    contrast(textHex(INHERITED), disabledFill) >= AA_NORMAL,
+    `disabled label is ${ratio(textHex(INHERITED), disabledFill)}:1`,
+  );
+  assert.ok(
+    contrast(textHex("text-white"), enabledFill) >= AA_NORMAL,
+    `enabled label is ${ratio(textHex("text-white"), enabledFill)}:1`,
+  );
+
+  // Readable is half of it: a disabled control that reads as ENABLED is the
+  // other defect. The two fills are far apart and the disabled one is the
+  // lighter, which is what "greyed out" means on a white page.
+  assert.ok(
+    contrast(disabledFill, enabledFill) >= AA_NORMAL,
+    `the two button states are only ${ratio(disabledFill, enabledFill)}:1 apart`,
+  );
+  assert.ok(
+    luminance(disabledFill) > luminance(enabledFill),
+    "the disabled fill must be the lighter of the two",
+  );
+
+  // And it says WHY, in the page. A tooltip is not an answer on a phone.
+  assert.match(panel, /Type your full name above and tick the box to enable this\./);
+});
+
+test("every placeholder on the signing page names a ramp shade", () => {
+  const panel = read(path.join(ROOT, ACCEPT_PANEL));
+  // A placeholder with no colour of its own is painted by the browser, and
+  // what a browser paints is not ours to measure — so the rule is one
+  // `placeholder:text-*` per `placeholder=`, counted rather than spot-checked.
+  const fields = [...panel.matchAll(/\splaceholder="/g)].length;
+  const painted = [...panel.matchAll(/\bplaceholder:text-slate-400\b/g)].length;
+  assert.ok(fields > 0, "the accept panel has no placeholders at all — scan broken?");
+  assert.equal(
+    painted,
+    fields,
+    `${fields} placeholder(s) in the accept panel but ${painted} painted from the ramp`,
+  );
+  // The shade itself, measured. Light enough to still read as a hint next to
+  // the near-black value the field will hold, dark enough to clear AA.
+  assert.ok(contrast(textHex("text-slate-400"), WHITE) >= AA_NORMAL);
+  assert.ok(
+    luminance(textHex("text-slate-400")) > luminance(textHex(INHERITED)),
+    "a placeholder must stay lighter than the text a recipient types into the field",
+  );
 });

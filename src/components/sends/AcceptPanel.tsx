@@ -95,7 +95,7 @@ export function AcceptPanel({
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoComplete="name"
-            className="mt-1 block w-full rounded border border-slate-300 p-2"
+            className="mt-1 block w-full rounded border border-slate-300 p-2 placeholder:text-slate-400"
             placeholder="Type your full legal name"
           />
         </label>
@@ -110,13 +110,33 @@ export function AcceptPanel({
             I have read the {documentTitle} above and I agree to it on behalf of the Client.
           </span>
         </label>
+        {/* THE DISABLED STATE IS STILL READ (SHA-5892 / GH #49). This button
+            disabled its white label onto a stock slate-400 fill — and
+            `tailwind.config.ts` remaps `textColor.slate` only, leaving
+            `bg-slate-*` stock on purpose — so it was white on #94a3b8:
+            2.56:1, under AA's 4.5:1 and under even the 3:1 large-text floor.
+            Dark text on a light fill instead, #0f172a on #e2e8f0 at 14.48:1,
+            which still reads as disabled because the enabled state is its
+            inverse: white on a near-black fill, the two fills themselves
+            14.48:1 apart. Every ratio here is measured in
+            tests/ui/readable-text.test.ts, which also fails if the old
+            pairing comes back. */}
         <button
           type="submit"
           disabled={!canAccept}
-          className="rounded bg-slate-900 px-5 py-2.5 text-white disabled:bg-slate-400"
+          className="rounded bg-slate-900 px-5 py-2.5 text-white disabled:bg-slate-200 disabled:text-slate-900"
         >
           Accept and sign
         </button>
+        {/* WHY it is disabled, said in place. A greyed-out button with no
+            reason next to it is the other half of the complaint: helper text
+            under the button rather than a tooltip, because the signer is as
+            likely to be on a phone, where there is nothing to hover. */}
+        {canAccept ? null : (
+          <p className="text-slate-600">
+            Type your full name above and tick the box to enable this.
+          </p>
+        )}
       </form>
 
       <div className="mt-5 border-t border-slate-200 pt-4 text-sm">
@@ -127,7 +147,7 @@ export function AcceptPanel({
               Decline this agreement — a reason helps, but is optional
               <input
                 name="reason"
-                className="mt-1 block w-full rounded border border-slate-300 p-2"
+                className="mt-1 block w-full rounded border border-slate-300 p-2 placeholder:text-slate-400"
                 placeholder="Not proceeding at this time"
               />
             </label>

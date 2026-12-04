@@ -185,7 +185,11 @@ export default async function DraftEditorPage({
             acceptance&rdquo;). A send fills in the real recipient instead.
           </p>
           <div className="mt-2 rounded-lg border border-slate-200 p-5">
-            <style dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor) }} />
+            {/* Pinned light: this preview sits in an operator card on the
+                app's white body, not in the frame (SHA-5892 / GH #49). */}
+            <style
+              dangerouslySetInnerHTML={{ __html: embedCss(settings.accentColor, { palette: "light" }) }}
+            />
             <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
           </div>
         </section>

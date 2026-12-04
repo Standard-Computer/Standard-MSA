@@ -116,6 +116,31 @@ const EMBED_DARK_VARS =
   "--legal-fg:#e2e8f0;--legal-muted:#cbd5e1;--legal-faint:#94a3b8;--legal-rule:#334155;--legal-link:#93c5fd;--legal-bg:#0f172a;";
 
 /**
+ * Which palettes one copy of the stylesheet carries (SHA-5892 / GH #49).
+ *
+ * "auto" — BOTH, switched by `prefers-color-scheme` and pinnable with
+ *   `data-sm-embed-theme`. The embed frame's behaviour, and the default, so
+ *   calling this with no options emits exactly the bytes it always has.
+ *
+ * "light" — the light palette ALONE, for the app's own pages. They inject
+ *   this stylesheet into the root layout, whose `<body>` carries Tailwind's
+ *   `bg-white` — a class (0,1,0) that outranks this sheet's `html,body`
+ *   element selector (0,0,2), so the surface stays white no matter which
+ *   palette wins the text colour. A visitor whose OS is in dark mode was
+ *   therefore reading the dark palette's #e2e8f0 on white: 1.23:1 against
+ *   WCAG AA's 4.5:1, on the page a client signs. Dropping the two dark
+ *   rules is what makes the text independent of the visitor's OS; dropping
+ *   the `background` declaration with them keeps this sheet out of a
+ *   surface it cannot win anyway.
+ */
+export type EmbedCssPalette = "auto" | "light";
+
+export type EmbedCssOptions = {
+  /** Defaults to "auto" — the frame's behaviour, unchanged. */
+  palette?: EmbedCssPalette;
+};
+
+/**
  * The style block.
  *
  * `font: inherit` on the root is the FIRST half of "inherit host-page
@@ -128,18 +153,34 @@ const EMBED_DARK_VARS =
  * theme="auto" needs no JavaScript and cannot flash: the browser resolves it
  * before first paint. theme="light"/"dark" pin it by overriding the
  * properties on an attribute selector, which outranks the media block.
+ *
+ * `palette: "light"` omits the dark half for the callers that are not a
+ * standalone document — see EmbedCssPalette. Everything below the palette
+ * block is shared by both forms, deliberately: the recipient's copy and the
+ * embed must not drift apart over a typography tweak.
  */
-export function embedCss(accentColor: string): string {
+export function embedCss(accentColor: string, options?: EmbedCssOptions): string {
   // The accent is operator-entered and lands in a CSS value, so settings.ts
   // validates it as a hex before it ever reaches here. Escaped anyway:
   // defence in depth costs one call.
   const accent = escapeHtml(accentColor);
+  const pinnedLight = options?.palette === "light";
+  // The pinned-LIGHT attribute rule is kept in both forms: it is the light
+  // palette either way, and the pages that pin light set no attribute, so it
+  // changes nothing there. What pinned light drops is exactly the three
+  // rules that can hand a page the dark palette or a surface of its own —
+  // pinned by the line-level diff in tests/ui/readable-text.test.ts.
+  const palette = [
+    `:root{${EMBED_LIGHT_VARS}--legal-accent:${accent};}`,
+    ...(pinnedLight ? [] : [`@media (prefers-color-scheme: dark){:root{${EMBED_DARK_VARS}}}`]),
+    `html[data-sm-embed-theme="light"]{${EMBED_LIGHT_VARS}}`,
+    ...(pinnedLight ? [] : [`html[data-sm-embed-theme="dark"]{${EMBED_DARK_VARS}}`]),
+    pinnedLight
+      ? `html,body{margin:0;padding:0;}`
+      : `html,body{margin:0;padding:0;background:var(--legal-bg);}`,
+  ].join("\n");
   return `
-:root{${EMBED_LIGHT_VARS}--legal-accent:${accent};}
-@media (prefers-color-scheme: dark){:root{${EMBED_DARK_VARS}}}
-html[data-sm-embed-theme="light"]{${EMBED_LIGHT_VARS}}
-html[data-sm-embed-theme="dark"]{${EMBED_DARK_VARS}}
-html,body{margin:0;padding:0;background:var(--legal-bg);}
+${palette}
 body{font:inherit;font-family:inherit;color:var(--legal-fg);line-height:1.65;
   -webkit-text-size-adjust:100%;}
 .sm-l-root{max-width:46rem;margin:0 auto;padding:0 0 2rem;}
