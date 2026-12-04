@@ -17,6 +17,8 @@
 //                            EmailCredential, keyed by integration slug),
 //                            IntegrationCredentialAudit (no value column),
 //                            StannpSettings, StannpTemplateMap
+//   SHA-5898 reminders    -> ReminderPolicy, ReminderStep, SendReminder, plus
+//                            Send.reminderEnabledAt / Send.reminderStopMode
 // Schema changes are add-only (company standing bar).
 
 generator client {
@@ -242,11 +244,21 @@ model Send {
   // as "—", never guessed: a Send row is acceptance evidence, so an inferred
   // origin on one would be a fact we made up. No backfill, add-only.
   origin            String? // operator|api
+  // Reminders for THIS send (SHA-5898 / GH #52). Both NULL for every row
+  // that predates the columns, and NULL is read as "not recorded" exactly
+  // like `origin` above — never as a default the operator chose.
+  //   reminderEnabledAt: when reminders were switched on for this send.
+  //     NULL means reminders are OFF for it, which is what an existing
+  //     install must mean after a deploy: no surprise emails.
+  //   reminderStopMode: this send's override, NULL = use the policy's.
+  reminderEnabledAt DateTime?
+  reminderStopMode  String? // on_click|until_signed
   createdAt         DateTime             @default(now())
   sentAt            DateTime?
   acceptedAt        DateTime?
   events            SendEvent[]
   acceptance        AcceptanceRecord?
+  reminders         SendReminder[]
 
   // The operator list orders `createdAt desc, id desc` and pages in SQL
   // (SHA-5893): createdAt alone is not unique, and an unstable sort repeats
@@ -259,7 +271,10 @@ model SendEvent {
   id         Int      @id @default(autoincrement())
   sendId     Int
   send       Send     @relation(fields: [sendId], references: [id])
-  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced
+  // `reminder_sent` (SHA-5898) is in this vocabulary and has NO status
+  // effect: see EVENT_STATUS in src/lib/sends/lifecycle.ts. The list here and
+  // SEND_EVENT_TYPES there are asserted to match in tests/sends/lifecycle.test.ts.
+  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced|reminder_sent
   occurredAt DateTime @default(now())
   ip         String?
   userAgent  String?
@@ -278,6 +293,93 @@ model AcceptanceRecord {
   userAgent     String?
   signatureJson String   @default("{}") // typed/drawn signature payload
   evidenceJson  String   @default("{}") // frozen event-trail snapshot at acceptance
+}
+
+// ── Reminders (SHA-5898 / GH #52) ───────────────────────────────────────────
+//
+// "Enable Reminders": gently nag a recipient who has been sent an agreement
+// and has not looked at it. Three tables, one invariant each.
+
+/**
+ * The install-wide reminder policy. SINGLETON the way LegalSettings and
+ * StannpSettings are — `findFirst({ orderBy: { id: "asc" } })` plus
+ * create-on-first-write in src/lib/sends/reminders/policy.ts — rather than a
+ * fixed primary key, so a fresh install carries NO row at all and a missing
+ * row resolves to these defaults.
+ *
+ * `enabled` defaults to FALSE and that default is load-bearing twice: as the
+ * column default, and as the resolved value of a MISSING row. #52's
+ * acceptance is "no surprise emails after deploy" on an existing install, and
+ * both a never-written policy and a deleted one have to mean silence.
+ *
+ * Off keeps every other setting. Nothing here is deleted on a switch-off, and
+ * the decision engine returns a `none` outcome rather than ledger rows while
+ * the policy is off, so flipping it back On resumes with the schedule intact
+ * instead of finding every step already spent.
+ */
+model ReminderPolicy {
+  id                 Int      @id @default(autoincrement())
+  enabled            Boolean  @default(false)
+  stopMode           String   @default("on_click") // on_click|until_signed
+  autoEnableNewSends Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+/**
+ * One rung of the schedule: "remind on day N by <action>". Policy-wide, not
+ * per recipient (#52 out of scope). Seeded with day 3 and day 7 on first use
+ * — in code, in the same create-on-first-write path as the policy row, so a
+ * `migrate deploy` on its own seeds nothing and an install that never opens
+ * the panel sends nothing.
+ *
+ * REMOVING A STEP ARCHIVES IT. `SendReminder` rows carry `stepId`, so a hard
+ * delete would either break that reference or erase the record of a reminder
+ * that really was sent — and those rows are the trail an operator reads to
+ * answer "why did this person get an email". A non-null `archivedAt` means
+ * "not scheduled any more, still readable"; every policy read filters
+ * `archivedAt: null`.
+ */
+model ReminderStep {
+  id         Int            @id @default(autoincrement())
+  dayOffset  Int // 24-hour multiples after the send's first `sent` EVENT
+  action     String // email (see REMINDER_ACTIONS in reminders/steps.ts)
+  archivedAt DateTime?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  reminders  SendReminder[]
+
+  @@index([dayOffset])
+}
+
+/**
+ * The ledger: one row per (send, step) once that step has been resolved,
+ * `sent` or `skipped` with a reason.
+ *
+ * `@@unique([sendId, stepId])` IS the idempotency story for the sweep Part B
+ * adds: two overlapping ticks both deciding day 3 is due cannot both insert,
+ * so a step fires at most once per send however often the scheduler runs.
+ *
+ * `outboundId` is a STRING because EmailOutbound.id is a uuid string, and it
+ * carries no foreign key — deliberately, matching the rest of this lane:
+ * there is no FK from Send to EmailOutbound either (the join is `toAddress`
+ * plus `refJson`, see `outboundsForSend`), and the queue may legitimately
+ * retry or prune a row this ledger has already named.
+ */
+model SendReminder {
+  id         Int          @id @default(autoincrement())
+  sendId     Int
+  send       Send         @relation(fields: [sendId], references: [id])
+  stepId     Int
+  step       ReminderStep @relation(fields: [stepId], references: [id])
+  dueAt      DateTime // sentAt + dayOffset * 24h, as decided at fire time
+  status     String // sent|skipped
+  reason     String? // SkipReason when skipped; NULL when sent
+  outboundId String? // EmailOutbound.id (uuid) when status = sent
+  createdAt  DateTime     @default(now())
+
+  @@unique([sendId, stepId])
+  @@index([sendId, createdAt])
 }
 
 // ── Update notifications (SHA-2959) ─────────────────────────────────────────
