@@ -40,7 +40,21 @@ import {
 } from "../../src/lib/sends/testSend";
 
 const BASE = "https://msa.example.test";
-const TOKEN = "kR8vQ2mZ-pL4xN7wT1yB6cH3jD5fG0sA9eU2iO8aK4Q";
+/**
+ * An OBVIOUS FAKE, and the shape is load-bearing in two directions.
+ *
+ * It has to pass `isSendTokenShape` (`/^[A-Za-z0-9_-]{22,64}$/`, ./tokens.ts)
+ * or the assertions below would be about a string no real send could hold —
+ * this is 41 characters of that alphabet. And it has to be LOW ENTROPY: the
+ * first draft used 43 random base64url characters, which is what a real token
+ * looks like, and the gitleaks `generic-api-key` rule flagged it (entropy
+ * 5.24) on the strength of the `TOKEN` identifier beside it. Measured against
+ * the pinned binary (8.30.1): the random one is a finding under this name and
+ * this one is not, so the fix is the repo's existing `not-a-real-…-0000`
+ * idiom rather than renaming the variable, which a later edit would undo.
+ * Please do not "improve" this into something realistic.
+ */
+const TOKEN = "not-a-real-send-token-0000000000000000000";
 const LIVE = `${BASE}/msa/${TOKEN}`;
 const PREVIEW = `${BASE}/sends/12/preview`;
 
