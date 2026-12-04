@@ -1,0 +1,66 @@
+:root{--legal-fg:#0f172a;--legal-muted:#334155;--legal-faint:#475569;--legal-rule:#e2e8f0;--legal-link:#1d4ed8;--legal-bg:transparent;--legal-accent:#1d4ed8;}
+@media (prefers-color-scheme: dark){:root{--legal-fg:#e2e8f0;--legal-muted:#cbd5e1;--legal-faint:#94a3b8;--legal-rule:#334155;--legal-link:#93c5fd;--legal-bg:#0f172a;}}
+html[data-sm-embed-theme="light"]{--legal-fg:#0f172a;--legal-muted:#334155;--legal-faint:#475569;--legal-rule:#e2e8f0;--legal-link:#1d4ed8;--legal-bg:transparent;}
+html[data-sm-embed-theme="dark"]{--legal-fg:#e2e8f0;--legal-muted:#cbd5e1;--legal-faint:#94a3b8;--legal-rule:#334155;--legal-link:#93c5fd;--legal-bg:#0f172a;}
+html,body{margin:0;padding:0;background:var(--legal-bg);}
+body{font:inherit;font-family:inherit;color:var(--legal-fg);line-height:1.65;
+  -webkit-text-size-adjust:100%;}
+.sm-l-root{max-width:46rem;margin:0 auto;padding:0 0 2rem;}
+.sm-l-doc{padding:1.25rem 0;border-top:1px solid var(--legal-rule);}
+.sm-l-doc:first-child{border-top:0;}
+.sm-l-title{margin:0;font-size:1.25em;font-weight:700;color:var(--legal-fg);
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem;}
+.sm-l-meta{margin:.35rem 0 0;font-size:.8em;color:var(--legal-faint);}
+.sm-l-meta b{font-weight:600;}
+.sm-l-links{margin:.6rem 0 0;font-size:.85em;display:flex;flex-wrap:wrap;gap:1rem;}
+.sm-l-links a,.sm-l-a{color:var(--legal-link);}
+.sm-l-body{margin-top:1rem;color:var(--legal-fg);overflow-wrap:anywhere;}
+.sm-l-h1{font-size:1.15em;font-weight:700;margin:1.6em 0 .5em;
+  padding-bottom:.3em;border-bottom:1px solid var(--legal-rule);}
+.sm-l-body>.sm-l-h1:first-child{margin-top:0;}
+.sm-l-h2{font-size:1em;font-weight:600;margin:1.4em 0 .4em;}
+.sm-l-h3{font-size:.85em;font-weight:600;text-transform:uppercase;
+  letter-spacing:.04em;color:var(--legal-muted);margin:1.2em 0 .4em;}
+/* THE AGREEMENT TEXT ITSELF. --legal-fg, never --legal-muted: these four
+   selectors carry the clauses a customer is being asked to agree to, and
+   they were the whole of Sean's "no gray fonts" complaint. .sm-l-body
+   already sets --legal-fg; these declared it again one tier lighter and so
+   won. Left explicit rather than deleted so a <p> rendered outside
+   .sm-l-body (the intro block) cannot silently fall back to the UA colour. */
+.sm-l-p{margin:0 0 .9em;color:var(--legal-fg);}
+.sm-l-strong{font-weight:600;color:var(--legal-fg);}
+.sm-l-ol{margin:0 0 .9em;padding-left:1.5em;list-style:decimal;color:var(--legal-fg);}
+.sm-l-ul{margin:0 0 .9em;padding-left:1.5em;list-style:disc;color:var(--legal-fg);}
+.sm-l-li{margin:0 0 .4em;padding-left:.15em;}
+.sm-l-quote{margin:0 0 .9em;padding-left:1em;font-style:italic;
+  border-left:2px solid var(--legal-rule);color:var(--legal-fg);}
+.sm-l-em{font-style:italic;}
+.sm-l-hr{border:0;border-top:1px solid var(--legal-rule);margin:1.5em 0;}
+.sm-l-pre{margin:0 0 .9em;overflow-x:auto;}
+.sm-l-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:.9em;border:1px solid var(--legal-rule);border-radius:3px;padding:0 .3em;}
+.sm-l-table-wrap{overflow-x:auto;margin:0 0 .9em;}
+.sm-l-table{border-collapse:collapse;width:100%;font-size:.9em;}
+.sm-l-th,.sm-l-td{border:1px solid var(--legal-rule);padding:.3em .5em;text-align:left;}
+.sm-l-th{font-weight:600;}
+.sm-l-img-omitted{font-size:.8em;font-style:italic;color:var(--legal-faint);}
+.sm-l-history{margin-top:1rem;font-size:.85em;color:var(--legal-muted);}
+.sm-l-history summary{cursor:pointer;color:var(--legal-link);}
+.sm-l-history ul{list-style:none;margin:.5rem 0 0;padding:0;}
+.sm-l-history li{padding:.25rem 0;border-top:1px solid var(--legal-rule);}
+.sm-l-history li:first-child{border-top:0;}
+.sm-l-footer{margin-top:1.75rem;padding-top:1rem;border-top:1px solid var(--legal-rule);
+  font-size:.8em;color:var(--legal-faint);}
+.sm-l-footer p{margin:0 0 .2em;}
+.sm-l-accent{height:3px;background:var(--legal-accent);border-radius:3px;margin-bottom:1.25rem;}
+/* Operator-written prose that introduces the agreements — body copy, not
+   meta, so it takes the body colour too. */
+.sm-l-intro{margin:0 0 1.25rem;font-size:.95em;color:var(--legal-fg);}
+.sm-l-intro p{margin:0 0 .75em;}
+.sm-l-intro p:last-child{margin-bottom:0;}
+.sm-l-empty{color:var(--legal-faint);font-size:.9em;padding:1rem 0;}
+/* A deep-linked section gets a brief accent rule so the jump is visible —
+   an iframe scroll with no visual change reads as "the link did nothing". */
+.sm-l-doc:target .sm-l-title,.sm-l-history li:target{outline:2px solid var(--legal-accent);
+  outline-offset:4px;border-radius:2px;}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth;}}
