@@ -16,7 +16,11 @@ import {
 } from "../../src/lib/sends/tokens";
 
 const BASE = "https://msa.example.test";
-const TOKEN = "Zm9vYmFyX3Rva2VuX3ZhbHVlX2Zha2U";
+// The house shape for a fake send token (tests/sends/test-send.test.ts): it
+// satisfies `isSendTokenShape` and says what it is, and its low entropy is
+// load-bearing — a realistic-looking base64url value here trips gitleaks'
+// generic-api-key rule and reds the required secret scan.
+const TOKEN = "not-a-real-send-token-0000000000000000000";
 const URL = sendUrl(BASE, TOKEN);
 const STOP = stopRemindersUrl(BASE, TOKEN);
 
