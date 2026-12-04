@@ -34,6 +34,13 @@ import {
   SMTP_FIELDSET_INTRO,
   SMTP_FIELDSET_LEGEND,
 } from "@/lib/email/setupGuide";
+import { describeScheduler } from "@/lib/scheduler/readout";
+import {
+  SCHEDULER_DISABLE_ENV,
+  SCHEDULER_INTERVAL_MS,
+  schedulerDisabled,
+} from "@/lib/scheduler/scheduler";
+import { schedulerState } from "@/lib/scheduler/state";
 import { clearEmailCredentialAction, saveEmailSettings, sendTestEmailAction } from "./actions";
 import { requireOperator } from "@/lib/auth/page";
 
@@ -56,6 +63,16 @@ export default async function EmailSettingsPage({
     take: 10,
   });
   const provider = state.configured ? getProvider(state.config.provider) : undefined;
+
+  // "Last ran" (SHA-5898 / GH #52 § 3). `describeScheduler` is pure and
+  // shared with Part C's panel, so the two screens cannot reach different
+  // verdicts about whether the scheduler is alive.
+  const scheduler = describeScheduler({
+    state: await schedulerState(),
+    internalDisabled: schedulerDisabled(process.env),
+    intervalMs: SCHEDULER_INTERVAL_MS,
+    now: new Date(),
+  });
 
   let rowSettings: Record<string, unknown> = {};
   if (activeRow) {
@@ -223,6 +240,42 @@ export default async function EmailSettingsPage({
           ))}
         </dl>
         <p className="mt-2 text-xs text-slate-500">{CREDENTIAL_SOURCE_NOTE}</p>
+      </section>
+
+      {/* SHA-5898 / GH #52 § 3: "Last ran" must be visible. Part C owns the
+          Reminders panel, so the readout lives on a page that exists today —
+          and this is the right one, because the retry queue it reports is
+          this page's own. Part C renders `describeScheduler()` over the same
+          `schedulerState()` row rather than deriving liveness again. */}
+      <section className="mt-6 rounded-lg border border-slate-200 p-4">
+        <h2 className="font-medium">Scheduled jobs</h2>
+        <p className="mt-2 text-sm text-slate-700">
+          The email retry queue, webhook deliveries and MSA reminders run on a timer inside
+          this app — no external cron needed on a one-click install.
+        </p>
+        <p
+          className={`mt-2 text-sm font-medium ${
+            scheduler.health === "stale"
+              ? "text-amber-700"
+              : scheduler.health === "alive"
+                ? "text-slate-900"
+                : "text-slate-700"
+          }`}
+        >
+          {scheduler.headline}
+        </p>
+        {scheduler.advice ? (
+          <p className="mt-1 text-sm text-slate-600">{scheduler.advice}</p>
+        ) : null}
+        {scheduler.detail ? (
+          <p className="mt-2 font-mono text-xs break-all text-slate-500">{scheduler.detail}</p>
+        ) : null}
+        <p className="mt-2 text-xs text-slate-500">
+          Runs every {SCHEDULER_INTERVAL_MS / 60000} minutes. Set{" "}
+          <code>{SCHEDULER_DISABLE_ENV}=1</code> to turn the built-in timer off and drive{" "}
+          <code>/api/cron/email</code>, <code>/api/cron/webhooks</code> and{" "}
+          <code>/api/cron/reminders</code> from your own scheduler instead.
+        </p>
       </section>
 
       <section className="mt-6 rounded-lg border border-slate-200 p-4">
