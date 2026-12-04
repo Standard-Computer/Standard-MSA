@@ -54,6 +54,14 @@ change: the engine is type-agnostic (principle 1), so the BAA is a second
    a scope that cannot read the document anywhere else. Above
    `FROZEN_BODY_MAX_CHARS` the event keeps only the hash, so the freeze can
    never be what makes the write recording a refusal fail.
+   Because the trail is evidence, an operator READING it must not appear in
+   it. `/sends/[id]/preview` (SHA-5908 / GH #50 §4) renders the recipient's
+   own copy from the same frozen variables and performs no write at all: no
+   `<AcceptPanel>`, so no read-timer ping and no `viewed` event, and no
+   `projectDeliverySignals()` either — idempotent as that is, it APPENDS
+   projected events, and `viewed`/`opened` are what the list's "Not clicked"
+   and "Not opened" filters read. That is why checking what was sent is a
+   screen of its own rather than a link to `/msa/[token]`.
 5. **Email failures are data, not exceptions.** The transport returns
    `{ok} | {ok:false, error}`; callers store a skip/failure reason and the
    sweep classifies recipient-attributable (terminal) vs infra (retry).

@@ -178,6 +178,11 @@ export const SURFACES: readonly Surface[] = [
   { pattern: "/sends", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/new", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/notices", kind: "operator", refusal: "redirect" },
+  // Before /sends/[id], which is the same shape and would otherwise swallow
+  // it: "emails" is a literal segment and `[id]` matches any single one, so
+  // the first-match-wins order above is what keeps this a screen of its own
+  // (SHA-5908). Next's own router prefers the static segment the same way.
+  { pattern: "/sends/emails", kind: "operator", refusal: "redirect" },
   // Specific before general: the evidence downloads are data, not screens.
   // Both are refused as `status`, and the PDF is listed first because the
   // JSON entry above it is three segments and would not match a four-segment
@@ -185,6 +190,11 @@ export const SURFACES: readonly Surface[] = [
   // operator SCREEN and would answer a download with a 303 (SHA-5823).
   { pattern: "/sends/[id]/evidence/pdf", kind: "operator", refusal: "status" },
   { pattern: "/sends/[id]/evidence", kind: "operator", refusal: "status" },
+  // The operator's read-only preview of the recipient's copy (SHA-5908 /
+  // GH #50 §4). Listed explicitly, not left to UNMATCHED: it renders the
+  // agreement body prepared for one named recipient, so "deny by default"
+  // happening to be right is not the same as having decided.
+  { pattern: "/sends/[id]/preview", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/[id]", kind: "operator", refusal: "redirect" },
   { pattern: "/visits/export", kind: "operator", refusal: "status" },
   { pattern: "/visits", kind: "operator", refusal: "redirect" },

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { SelectionBar } from "@/components/sends/SendSelection";
 import {
   FUNNEL_STAGES,
   RECIPIENT_COLUMNS,
@@ -17,11 +18,19 @@ import {
   SEND_PAGE_SIZE,
   parseSendListQuery,
   sendListHref,
+  sendListParams,
   toggleSendFilter,
 } from "@/lib/sends/filters";
 import { documentsWithSends, loadSendList } from "@/lib/sends/list";
 import { listNoticeCandidates } from "@/lib/sends/notices";
 import { sendOriginLabel } from "@/lib/sends/origin";
+import { bulkSkipReason } from "@/lib/sends/selection";
+import {
+  COPY_EMAILS_PATH,
+  SELECT_ALL_MATCHING_PARAM,
+  SELECT_PAGE_MARKER,
+  SELECTED_ID_PARAM,
+} from "@/lib/sends/selectionForm";
 import { isVoidedLink } from "@/lib/sends/superseded";
 import { requireOperator } from "@/lib/auth/page";
 
@@ -44,10 +53,17 @@ import { requireOperator } from "@/lib/auth/page";
 //      created-date range, all in the URL query, so a view is shareable and
 //      survives back and refresh.
 //
-// Still a plain server component with no client JavaScript: the chips are
-// links and the rest is a GET form, which is what keeps the filter state in
-// the URL by construction rather than by a hook that syncs it. The selection
-// UI Sean also asked for needs real client state and is Part B.
+// Still a plain server component: the chips are links and the rest is a GET
+// form, which is what keeps the filter state in the URL by construction
+// rather than by a hook that syncs it.
+//
+// SHA-5908 / Part B added the fourth thing Sean asked for — "selection
+// (select all) buttons on the left" — in the same grain. The selection is a
+// GET form of real checkboxes submitting to /sends/emails, so it works with
+// JavaScript off; `SelectionBar` only ENHANCES it with the header select-all,
+// the indeterminate state, shift-click ranges and the live count. Nothing the
+// server acts on comes from client state, and the markup below stays
+// server-rendered for the reason in the note further down.
 //
 // The table is three columns wider than the SHA-4504 layout, which was built
 // to just fit 1440px, so it now scrolls inside its `overflow-x-auto`. Nothing
@@ -235,7 +251,16 @@ export default async function SendsPage({
                 key={filter.key}
                 href={sendListHref(toggleSendFilter(query, filter.key))}
                 title={filter.tooltip}
-                aria-pressed={active}
+                // `aria-current`, NOT `aria-pressed`: a chip is a Link, so it
+                // has role=link, and `aria-pressed` is only defined for
+                // button-like roles — a screen reader is told nothing by it,
+                // which made the active chip indistinguishable from the rest
+                // (my round-1 review of #56). `aria-current="true"` is the
+                // supported spelling for "this is the view you are in", and
+                // it is omitted rather than set to "false" on the others,
+                // because `aria-current="false"` is announced as nothing and
+                // the attribute's absence already means that.
+                aria-current={active ? "true" : undefined}
                 className={`rounded-full border px-3 py-1 text-xs ${
                   active
                     ? "border-slate-900 bg-slate-900 font-medium text-slate-100"
@@ -312,6 +337,19 @@ export default async function SendsPage({
             </Link>
           ) : null}
         </form>
+
+        {/* #50: "Selection works without breaking when filters change (clear
+            it, and say so)". Every filter control on this screen is a link or
+            a GET submit, so a filter change is a navigation and the ticked
+            boxes go with the old document — which is the safe direction, and
+            the one an operator must not be surprised by while holding a
+            selection of 50 rows. Said here, next to the controls that do it,
+            rather than only in the selection bar below. */}
+        <p className="mt-3 text-xs text-slate-700">
+          Changing a filter, searching or turning the page reloads the list and{" "}
+          <strong>clears your selection</strong> — a bulk action never runs against rows you
+          are no longer looking at.
+        </p>
       </section>
 
       {rows.length === 0 ? (
@@ -349,176 +387,322 @@ export default async function SendsPage({
           </h2>
           <FunnelRow funnel={pageFunnel} />
 
-          <div className="overflow-x-auto">
-            <table className="mt-4 w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-300 text-slate-500">
-                  <th className="px-1.5 py-2">Recipient</th>
-                  <th className="px-1.5 py-2">Document</th>
-                  <th className="px-1.5 py-2">Version</th>
-                  <th className="px-1.5 py-2" title="Which door created this send.">
-                    Source
-                  </th>
-                  <th
-                    className="px-1.5 py-2"
-                    title="What this send's email actually did. “Not sent” means no email has gone out at all."
+          {/* ── Selection ──────────────────────────────────────────────────
+              A plain GET form of real checkboxes. The two modes #50 asks for
+              are the two controls in it: the row boxes (and the header box
+              that ticks the page) submit `?id=…&id=…`, and the
+              all-that-match box submits the FILTER plus the count the
+              operator was shown. `SelectionBar` is a client component that
+              only enhances what is rendered here — see the note at the top
+              of src/components/sends/SendSelection.tsx for why none of this
+              markup lives inside it. */}
+          <form method="get" action={COPY_EMAILS_PATH}>
+            {/* The active filter as hidden fields, so the all-that-match box
+                carries the same query this page was rendered from. `page` is
+                dropped: a selection spans every page of its filter, and
+                leaving it in would put a misleading `?page=3` on an action
+                that ignores it. */}
+            {[...sendListParams({ ...query, page: 1 }).entries()].map(([name, value]) => (
+              <input key={`${name}=${value}`} type="hidden" name={name} value={value} />
+            ))}
+
+            <div className="sticky top-0 z-10 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-slate-200 bg-white py-2 text-xs">
+              <SelectionBar pageSize={rows.length} total={total} />
+              <button
+                type="reset"
+                className="rounded border border-slate-300 px-2 py-1 text-slate-700"
+              >
+                Clear
+              </button>
+              {/* A real disclosure widget, so the menu needs no JavaScript
+                  either. Only "Copy emails" does anything in this card; the
+                  three bulk actions #50 is the foundation for are rendered
+                  DISABLED and named with their issue, rather than left out,
+                  so the menu an operator is promised is the menu they see. */}
+              <details className="relative">
+                <summary className="cursor-pointer rounded border border-slate-300 px-2 py-1 text-slate-700">
+                  Actions
+                </summary>
+                <div className="absolute left-0 z-20 mt-1 w-72 space-y-1 rounded border border-slate-200 bg-white p-2 shadow-lg">
+                  <button
+                    type="submit"
+                    className="w-full rounded bg-slate-900 px-2 py-1 text-left text-white"
+                    title="Opens the selected recipients' email addresses in one list, ready to copy. Records nothing and sends nothing."
                   >
-                    Delivery
-                  </th>
-                  <th className="px-1.5 py-2">Status</th>
-                  <th className="px-1.5 py-2">Created (UTC)</th>
-                  {RECIPIENT_COLUMNS.map((column) => (
-                    <th key={column.event} className="px-1.5 py-2">
-                      {column.label}
-                    </th>
+                    Copy emails
+                  </button>
+                  {[
+                    ["Send now", "GH #51"],
+                    ["Enable reminders", "GH #52"],
+                    ["Send as a letter", "GH #54"],
+                  ].map(([label, issue]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled
+                      className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
+                      title={`Not built yet — this action arrives with ${issue}. This card ships the selection it will run on.`}
+                    >
+                      {label} <span className="text-slate-500">· {issue}</span>
+                    </button>
                   ))}
-                  <th className="px-1.5 py-2">Outcome</th>
-                  <th className="px-1.5 py-2">Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ send, delivery }) => {
-                  const first = firstEventTimes(send.events);
-                  const seconds = readSeconds(send.events);
-                  const outcomes = outcomeEntries(first);
-                  const doc = send.documentVersion.document;
-                  return (
-                    <tr key={send.id} className="border-b border-slate-100">
-                      <td className="px-1.5 py-2">
-                        <Link href={`/sends/${send.id}`} className="text-blue-700">
-                          {send.recipient.email}
-                        </Link>
-                        {send.recipient.fullName ? (
-                          <span className="text-slate-500"> · {send.recipient.fullName}</span>
-                        ) : null}
-                      </td>
-                      {/* The Document column is what replaced the
-                          per-document sections: one table is the only shape a
-                          cross-document filter can take. */}
-                      <td className="px-1.5 py-2">
-                        <Link href={`/legal/${doc.slug}`} className="text-blue-700">
-                          {doc.title}
-                        </Link>
-                      </td>
-                      {/* The document version, plus the derived void
-                          (SHA-5875, GH #45). A voided send STAYS on this
-                          screen — hiding it would make an operator's
-                          outstanding-signature list silently wrong, which is
-                          also why the "Not signed" filter includes it — and
-                          the marker sits here, on the cell that already
-                          carries what was sent, deliberately NOT in Outcome:
-                          Outcome answers "how did the recipient end this",
-                          and a supersede is something the OPERATOR did. Not
-                          in Status either, which is the furthest point the
-                          send reached. */}
-                      <td className="px-1.5 py-2">
-                        v{send.documentVersion.version}
-                        {isVoidedLink(send) ? (
-                          <div
-                            className="font-medium text-amber-700"
-                            title="The agreement behind this send has been superseded, so its signature link no longer works. Re-sending it is refused."
-                          >
-                            Superseded
-                          </div>
-                        ) : null}
-                      </td>
-                      {/* Which door created it (SHA-5893). "—" for a send
-                          that predates the column; no backfill guessed a
-                          provenance onto an evidence row. */}
-                      <td className="px-1.5 py-2 whitespace-nowrap text-slate-700">
-                        {sendOriginLabel(send.origin)}
-                      </td>
-                      {/* What the email did, derived on render from the trail
-                          and the outbound rows (SHA-5893). `detail` is the
-                          provider's reason, which queue.ts had already
-                          redacted of credentials before storing it. */}
-                      <td className={`px-1.5 py-2 font-medium ${DELIVERY_CLASS[delivery.state]}`}>
-                        {delivery.label}
-                        {delivery.detail !== null ? (
-                          <div className="font-normal text-slate-700">{delivery.detail}</div>
-                        ) : null}
-                      </td>
-                      <td
-                        className={`px-1.5 py-2 font-medium ${STATUS_CLASS[send.status] ?? "text-slate-700"}`}
-                      >
-                        {sendStatusLabel(send.status)}
-                      </td>
-                      <td className="px-1.5 py-2 whitespace-nowrap">
-                        <span title={send.createdAt.toISOString()}>
-                          {utcShort(send.createdAt)}
-                        </span>
-                      </td>
-                      {RECIPIENT_COLUMNS.map((column) => {
-                        const at = first[column.event];
-                        return (
-                          <td key={column.event} className="px-1.5 py-2 whitespace-nowrap">
-                            {at ? (
-                              <>
-                                <span title={at.toISOString()}>{utcShort(at)}</span>
-                                {column.event === "viewed" && seconds > 0 ? (
-                                  <span className="text-slate-500"> · {seconds}s</span>
-                                ) : null}
-                              </>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
-                          </td>
-                        );
-                      })}
-                      {/* Every terminal disposition this send reached, in the
-                          order it happened (SHA-5823). A decline is named
-                          "Declined" with its time, and a later acceptance is
-                          listed beneath it rather than replacing it — the
-                          Status column shows the furthest point reached,
-                          which is Accepted, so Outcome is where the decline
-                          stays visible. */}
-                      <td className="px-1.5 py-2 whitespace-nowrap">
-                        {outcomes.length === 0 ? (
-                          <span className="text-slate-400">—</span>
-                        ) : (
-                          outcomes.map((outcome) => (
+                </div>
+              </details>
+            </div>
+
+            {/* #50's "50 selected. Select all 214 sends that match this
+                filter." The CHECKBOX is server-rendered, so the wider set is
+                reachable with JavaScript off; the sentence above it is the
+                live half. Its VALUE is the count — the server re-evaluates
+                the filter when the action runs and REFUSES if the number has
+                moved, so an action can never run on a set the operator did
+                not confirm (resolveSendSelection in src/lib/sends/selection.ts). */}
+            {total > rows.length ? (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                <label className="flex items-center gap-2 text-slate-900">
+                  <input
+                    type="checkbox"
+                    name={SELECT_ALL_MATCHING_PARAM}
+                    value={total}
+                    className="h-4 w-4"
+                  />
+                  Select all {total} sends that match this filter
+                </label>
+                <span className="text-slate-700">
+                  Carries the filter, not the {rows.length} rows on this page. The count is
+                  re-checked when the action runs, and the action is refused if it has
+                  changed.
+                </span>
+              </div>
+            ) : null}
+
+            <div className="overflow-x-auto">
+              <table className="mt-4 w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-300 text-slate-500">
+                    {/* Selection on the LEFT, which is what Sean asked for.
+                        No name: the header box means "every row on this page",
+                        which the row boxes already say once it has ticked
+                        them, so submitting it too would be a third thing the
+                        receiving page has to reconcile. The data attribute is
+                        how the client enhancement finds it; the computed key
+                        keeps that string in one place
+                        (src/lib/sends/selectionForm.ts). */}
+                    <th scope="col" className="px-1.5 py-2">
+                      <input
+                        type="checkbox"
+                        {...{ [SELECT_PAGE_MARKER]: "" }}
+                        aria-label={`Select all ${rows.length} sends on this page`}
+                        className="h-4 w-4 align-middle"
+                      />
+                    </th>
+                    <th className="px-1.5 py-2">Recipient</th>
+                    <th className="px-1.5 py-2">Document</th>
+                    <th className="px-1.5 py-2">Version</th>
+                    <th className="px-1.5 py-2" title="Which door created this send.">
+                      Source
+                    </th>
+                    <th
+                      className="px-1.5 py-2"
+                      title="What this send's email actually did. “Not sent” means no email has gone out at all."
+                    >
+                      Delivery
+                    </th>
+                    <th className="px-1.5 py-2">Status</th>
+                    <th className="px-1.5 py-2">Created (UTC)</th>
+                    {RECIPIENT_COLUMNS.map((column) => (
+                      <th key={column.event} className="px-1.5 py-2">
+                        {column.label}
+                      </th>
+                    ))}
+                    <th className="px-1.5 py-2">Outcome</th>
+                    <th className="px-1.5 py-2">Evidence</th>
+                    <th
+                      className="px-1.5 py-2"
+                      title="The recipient's own copy of this agreement, read-only. Opening it records nothing against the send and notifies nobody."
+                    >
+                      Preview
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ send, delivery }) => {
+                    const first = firstEventTimes(send.events);
+                    const seconds = readSeconds(send.events);
+                    const outcomes = outcomeEntries(first);
+                    const doc = send.documentVersion.document;
+                    // #50: a superseded or already-signed send IS selectable —
+                    // hiding rows an operator can see is how a count stops
+                    // matching the screen — so the reason a bulk action will
+                    // skip it is shown ON THE ROW instead. One definition,
+                    // shared with whatever acts on the selection.
+                    const skip = bulkSkipReason(send);
+                    return (
+                      <tr key={send.id} className="border-b border-slate-100">
+                        <td className="px-1.5 py-2 align-top">
+                          <input
+                            type="checkbox"
+                            name={SELECTED_ID_PARAM}
+                            value={send.id}
+                            aria-label={`Select the send to ${send.recipient.email}`}
+                            className="h-4 w-4"
+                          />
+                          {skip ? (
                             <div
-                              key={outcome.event}
-                              className={`font-medium ${OUTCOME_CLASS[outcome.event]}`}
-                              title={outcome.at.toISOString()}
+                              className="mt-1 font-medium text-amber-700"
+                              title={skip.title}
                             >
-                              {outcome.label} {utcShort(outcome.at)}
+                              {skip.label}
                             </div>
-                          ))
-                        )}
-                      </td>
-                      {/* A declined send has evidence too: what was shown and
-                          refused, by whom, from where (SHA-5823). The
-                          condition is `evidenceOutcomeOf`'s, spelled out
-                          against the same two facts — an acceptance RECORD or
-                          a declined event — so this cell cannot offer a link
-                          the route would 404, or withhold one it would
-                          serve. */}
-                      <td className="px-1.5 py-2 whitespace-nowrap">
-                        {send.acceptance !== null ||
-                        outcomes.some((o) => o.event === "declined") ? (
-                          <>
-                            <Link
-                              href={`/sends/${send.id}/evidence/pdf`}
-                              className="text-blue-700"
+                          ) : null}
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <Link href={`/sends/${send.id}`} className="text-blue-700">
+                            {send.recipient.email}
+                          </Link>
+                          {send.recipient.fullName ? (
+                            <span className="text-slate-500"> · {send.recipient.fullName}</span>
+                          ) : null}
+                        </td>
+                        {/* The Document column is what replaced the
+                            per-document sections: one table is the only shape a
+                            cross-document filter can take. */}
+                        <td className="px-1.5 py-2">
+                          <Link href={`/legal/${doc.slug}`} className="text-blue-700">
+                            {doc.title}
+                          </Link>
+                        </td>
+                        {/* The document version, plus the derived void
+                            (SHA-5875, GH #45). A voided send STAYS on this
+                            screen — hiding it would make an operator's
+                            outstanding-signature list silently wrong, which is
+                            also why the "Not signed" filter includes it — and
+                            the marker sits here, on the cell that already
+                            carries what was sent, deliberately NOT in Outcome:
+                            Outcome answers "how did the recipient end this",
+                            and a supersede is something the OPERATOR did. Not
+                            in Status either, which is the furthest point the
+                            send reached. */}
+                        <td className="px-1.5 py-2">
+                          v{send.documentVersion.version}
+                          {isVoidedLink(send) ? (
+                            <div
+                              className="font-medium text-amber-700"
+                              title="The agreement behind this send has been superseded, so its signature link no longer works. Re-sending it is refused."
                             >
-                              PDF
-                            </Link>
-                            <span className="text-slate-400"> · </span>
-                            <Link href={`/sends/${send.id}/evidence`} className="text-blue-700">
-                              JSON
-                            </Link>
-                          </>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                              Superseded
+                            </div>
+                          ) : null}
+                        </td>
+                        {/* Which door created it (SHA-5893). "—" for a send
+                            that predates the column; no backfill guessed a
+                            provenance onto an evidence row. */}
+                        <td className="px-1.5 py-2 whitespace-nowrap text-slate-700">
+                          {sendOriginLabel(send.origin)}
+                        </td>
+                        {/* What the email did, derived on render from the trail
+                            and the outbound rows (SHA-5893). `detail` is the
+                            provider's reason, which queue.ts had already
+                            redacted of credentials before storing it. */}
+                        <td className={`px-1.5 py-2 font-medium ${DELIVERY_CLASS[delivery.state]}`}>
+                          {delivery.label}
+                          {delivery.detail !== null ? (
+                            <div className="font-normal text-slate-700">{delivery.detail}</div>
+                          ) : null}
+                        </td>
+                        <td
+                          className={`px-1.5 py-2 font-medium ${STATUS_CLASS[send.status] ?? "text-slate-700"}`}
+                        >
+                          {sendStatusLabel(send.status)}
+                        </td>
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          <span title={send.createdAt.toISOString()}>
+                            {utcShort(send.createdAt)}
+                          </span>
+                        </td>
+                        {RECIPIENT_COLUMNS.map((column) => {
+                          const at = first[column.event];
+                          return (
+                            <td key={column.event} className="px-1.5 py-2 whitespace-nowrap">
+                              {at ? (
+                                <>
+                                  <span title={at.toISOString()}>{utcShort(at)}</span>
+                                  {column.event === "viewed" && seconds > 0 ? (
+                                    <span className="text-slate-500"> · {seconds}s</span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                        {/* Every terminal disposition this send reached, in the
+                            order it happened (SHA-5823). A decline is named
+                            "Declined" with its time, and a later acceptance is
+                            listed beneath it rather than replacing it — the
+                            Status column shows the furthest point reached,
+                            which is Accepted, so Outcome is where the decline
+                            stays visible. */}
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          {outcomes.length === 0 ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            outcomes.map((outcome) => (
+                              <div
+                                key={outcome.event}
+                                className={`font-medium ${OUTCOME_CLASS[outcome.event]}`}
+                                title={outcome.at.toISOString()}
+                              >
+                                {outcome.label} {utcShort(outcome.at)}
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        {/* A declined send has evidence too: what was shown and
+                            refused, by whom, from where (SHA-5823). The
+                            condition is `evidenceOutcomeOf`'s, spelled out
+                            against the same two facts — an acceptance RECORD or
+                            a declined event — so this cell cannot offer a link
+                            the route would 404, or withhold one it would
+                            serve. */}
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          {send.acceptance !== null ||
+                          outcomes.some((o) => o.event === "declined") ? (
+                            <>
+                              <Link
+                                href={`/sends/${send.id}/evidence/pdf`}
+                                className="text-blue-700"
+                              >
+                                PDF
+                              </Link>
+                              <span className="text-slate-400"> · </span>
+                              <Link href={`/sends/${send.id}/evidence`} className="text-blue-700">
+                                JSON
+                              </Link>
+                            </>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        {/* #50 §4: the recipient's rendered copy, read-only
+                            and operator-gated. A separate screen rather than
+                            the recipient's own /msa/[token] URL, because
+                            loading that one is a `viewed` event — the operator
+                            checking what was sent must not land in the
+                            recipient's evidence trail. */}
+                        <td className="px-1.5 py-2 whitespace-nowrap">
+                          <Link href={`/sends/${send.id}/preview`} className="text-blue-700">
+                            Preview
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </form>
 
           {/* Server-side paging: 50 rows per page, filtered and ordered in
               SQL as `createdAt desc, id desc`, so no row is shown twice or
