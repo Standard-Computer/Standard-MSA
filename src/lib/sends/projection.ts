@@ -9,11 +9,20 @@
 // The join is `EmailOutbound.refJson.sendId`, which `sendEmail()` already
 // persists for us — no schema change, and the link survives a send whose
 // first delivery attempt failed and was retried by the queue hours later.
+//
+// WHICH KINDS project (SHA-5898 / GH #52). Every email that is ABOUT a send
+// projects onto it: the first email and now a reminder — `PROJECTED_SEND_KINDS`
+// in ./constants, shared by all three kind filters below. A reminder sent
+// under a kind this module ignored would produce no `delivered` / `opened` /
+// `clicked` events at all, which would silently break "stop reminding once
+// the recipient clicks" — the reminder that worked would look unread. The
+// projected event's meta carries `emailKind`, so the two are still told apart
+// on the trail rather than merged into one indistinguishable stream.
 
 import { prisma } from "@/lib/db";
 import { refNumber } from "@/lib/email/ref";
 import { serializeByKey } from "@/lib/serialize";
-import { SEND_EMAIL_KIND } from "./constants";
+import { PROJECTED_SEND_KINDS, isProjectedSendKind } from "./constants";
 import type { SendEventType } from "./lifecycle";
 import { appendSendEvent, sendById, type SendWithTrail } from "./sends";
 
@@ -103,7 +112,10 @@ export async function projectDeliverySignalsForSends(
   if (sends.length === 0) return 0;
 
   const outbounds = await prisma.emailOutbound.findMany({
-    where: { toAddress: { in: sends.map((s) => s.recipient.email) }, kind: SEND_EMAIL_KIND },
+    where: {
+      toAddress: { in: sends.map((s) => s.recipient.email) },
+      kind: { in: [...PROJECTED_SEND_KINDS] },
+    },
     select: { refJson: true },
   });
   const withMail = new Set<number>();
@@ -122,7 +134,7 @@ export async function projectDeliverySignalsForSends(
 
 async function projectUnguarded(send: SendWithTrail): Promise<number> {
   const outbounds = await prisma.emailOutbound.findMany({
-    where: { toAddress: send.recipient.email, kind: SEND_EMAIL_KIND },
+    where: { toAddress: send.recipient.email, kind: { in: [...PROJECTED_SEND_KINDS] } },
     include: { events: { orderBy: { occurredAt: "asc" } } },
   });
   const mine = outbounds.filter((o) => refSendId(o.refJson) === send.id);
@@ -157,6 +169,21 @@ async function projectUnguarded(send: SendWithTrail): Promise<number> {
           deliveryEventId: event.id,
           outboundId: outbound.id,
           deliverySource: event.source,
+          // WHICH email produced this signal (SHA-5898 / GH #52). Both the
+          // first email and a reminder project into the same trail, and the
+          // events are indistinguishable without it — an operator reading
+          // "clicked" needs to know whether the nag worked or the original
+          // did.
+          //
+          // Written for EVERY kind, not only reminders, so the tag is never
+          // the absence of itself: "no emailKind" has to keep meaning "an
+          // event projected before this key existed", not "the first email".
+          //
+          // Named `emailKind` rather than `source` because `deliverySource`
+          // on the line above already answers a different question (app |
+          // webhook | pixel | click), and two keys a reader has to tell apart
+          // by memory is how one of them gets read as the other.
+          emailKind: outbound.kind,
         },
       });
       alreadyProjected.add(event.id);
@@ -196,7 +223,7 @@ export async function projectSignalsForOutbound(outbound: {
   refJson: string;
   kind: string;
 }): Promise<number> {
-  if (outbound.kind !== SEND_EMAIL_KIND) return 0;
+  if (!isProjectedSendKind(outbound.kind)) return 0;
   const sendId = refSendId(outbound.refJson);
   if (sendId === null) return 0;
   try {
