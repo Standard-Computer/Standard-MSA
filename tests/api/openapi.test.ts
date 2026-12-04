@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { buildOpenApiDocument } from "../../src/lib/api/openapi";
-import { IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
+import { DocumentCreateSchema, IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
 import { DOCUMENT_KIND_MAX_LENGTH, resolveDocumentKind } from "../../src/lib/legal/authoringRules";
 import { serializeDocument, serializeSend } from "../../src/lib/api/serializers";
 import { SEND_FILTERS, SEND_FILTER_PARAM_SPECS } from "../../src/lib/sends/filters";
@@ -128,12 +128,23 @@ test("the published `kind` description is the rule createDocument actually appli
   const typed = resolveDocumentKind("Statement of Work");
   assert.equal(typed.ok && typed.kind, "statement-of-work");
 
-  // 2. The 40-character cap — stated, and enforced by the schema too.
-  assert.match(described.description, /capped at 40 characters/);
+  // 2. The 40-character limit, described as what the ENDPOINT actually does.
+  //
+  // This is the one place the two surfaces differ, so the sentence has to be
+  // exact: the schema caps the field at 40, which means a longer typed name
+  // is REFUSED by validation before createDocument's normalizer ever sees
+  // it — not truncated, which is what the form does with its 200-character
+  // box. A description promising "capped at 40" would send an integrator
+  // looking for a truncated kind that never arrives.
+  assert.match(described.description, /At most 40 characters/);
+  assert.match(described.description, /refused here rather than truncated/);
   assert.equal(described.maxLength, DOCUMENT_KIND_MAX_LENGTH);
   assert.equal(DOCUMENT_KIND_MAX_LENGTH, 40);
+  assert.equal(DocumentCreateSchema.safeParse({ slug: "x", title: "X", kind: "a".repeat(41) }).success, false);
+  assert.equal(DocumentCreateSchema.safeParse({ slug: "x", title: "X", kind: "a".repeat(40) }).success, true);
+  // The normalizer still caps, for the form's longer box.
   const long = resolveDocumentKind("A".repeat(60) + " Agreement");
-  assert.ok(long.ok && long.kind.length <= 40);
+  assert.ok(long.ok && long.kind.length <= DOCUMENT_KIND_MAX_LENGTH);
 
   // 3. The known-kind collision, by its own example.
   assert.match(described.description, /"Master Service Agreement" → "msa"/);
