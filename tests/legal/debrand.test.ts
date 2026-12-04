@@ -790,7 +790,7 @@ test("every MSP token reaches both the page and the PDF under the deployer's ide
   // So: a synthetic body that uses ALL of them, through the same renderer,
   // the same markdown and the same PDF readback as a real starter.
   const body = [
-    "## Managed Services Agreement",
+    "## Master Service Agreement",
     "",
     ...Object.keys(TOKEN_VALUES).map((token) => `Field ${token}: {{${token}}}.`),
   ].join("\n");
@@ -806,7 +806,7 @@ test("every MSP token reaches both the page and the PDF under the deployer's ide
   }
 
   const bytes = await renderPdf(markdownToPdfBlocks(rendered), {
-    title: "Managed Services Agreement",
+    title: "Master Service Agreement",
     version: 1,
     effectiveDate: "2026-12-03",
     draft: false,

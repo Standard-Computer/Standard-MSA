@@ -22,7 +22,7 @@
 //
 // SHA-5802 / GH #35 REPLACED THE MSA. The default MSA starter is no longer
 // the brief ten-section SHA-3086 example written for this repo; it is the
-// full Managed Services Agreement the author contributed for the purpose,
+// full Master Service Agreement the author contributed for the purpose,
 // in ./standardMsa.ts, de-branded to this file's own token vocabulary. The
 // example is gone rather than kept beside it: it was a stub, and keeping a
 // stub beside the real agreement is what GH #35 ruled out.
@@ -291,13 +291,28 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     // title, so no operator could correct it. tests/legal/standardMsa.test.ts
     // pins the two to each other for that reason.
     //
-    // DOCUMENT_KIND_LABELS.msa (../legal/authoringRules.ts) and the
-    // <option value="msa"> on /documents/new are a different string: they
-    // label the KIND, not this document, and they stay as they are.
-    title: "Managed Services Agreement",
-    galleryLabel: "Managed Services Agreement",
+    // GH #47 / SHA-5894 renamed this off the retired name held in
+    // ./retiredNames.ts — Sean's ruling is that MSA means Master Service
+    // Agreement, singular "Service". That module explains why the old name
+    // is assembled from fragments and written nowhere, here included.
+    // DOCUMENT_KIND_LABELS.msa (../legal/authoringRules.ts) and
+    // the <option value="msa"> on /documents/new already said that, so the
+    // three now AGREE where they used to differ. They are still three
+    // separate values with separate jobs — those two label the KIND, this
+    // one names the document — and nothing here should be collapsed into a
+    // shared constant on the strength of the strings happening to match.
+    //
+    // CONSEQUENCE, handled deliberately: this title is now identical to the
+    // Coastal starter's (below). The two documents are told apart by slug
+    // (`msa` vs `master-service-agreement`) and by galleryLabel, and every
+    // operator surface that lists documents prints the slug for that reason
+    // — /documents, the /legal index, the /sends/new picker and the
+    // publish-confirm prompt. GH #47 §5 forbids changing either slug or
+    // retitling Coastal, so the slug is the disambiguator.
+    title: "Master Service Agreement",
+    galleryLabel: "Master Service Agreement",
     description:
-      "The full managed-services agreement this install ships as its default MSA — term, " +
+      "The full Master Service Agreement this install ships as its default MSA — term, " +
       "responsibilities, confidentiality, liability and termination.",
     isDefault: true,
     variables: STANDARD_MSA_DEFAULTS,

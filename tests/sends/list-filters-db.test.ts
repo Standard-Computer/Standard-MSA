@@ -169,7 +169,7 @@ beforeEach(async () => {
   const msa = await prisma.legalDocument.create({
     data: {
       slug: "msa",
-      title: "Managed Services Agreement",
+      title: "Master Service Agreement",
       kind: "msa",
       versions: {
         create: {

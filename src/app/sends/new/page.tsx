@@ -18,9 +18,15 @@ export default async function NewSendPage({
   await requireOperator("/sends/new");
   const [published, emailState] = await Promise.all([publishedDocuments(), getEmailConfig()]);
 
+  // The slug is in the label, not just the title (GH #47 §5). Since the
+  // default MSA was renamed to "Master Service Agreement" it shares a title
+  // with the Coastal starter, so an install that imported both would other-
+  // wise offer two identically-named options here and the operator would be
+  // picking the agreement a client gets by guessing. The slug is the one
+  // thing that cannot collide — it is the published URL.
   const documents: SendFormDocument[] = published.map((p) => ({
     versionId: p.current.id,
-    label: `${p.doc.title} — v${p.current.version}`,
+    label: `${p.doc.title} (/legal/${p.doc.slug}) — v${p.current.version}`,
   }));
 
   return (

@@ -61,7 +61,7 @@ const PREVIEW = `${BASE}/sends/12/preview`;
 /** The real MSA email for a send, exactly as `dispatchSend` composes it. */
 const real = () =>
   composeMsaEmail({
-    documentTitle: "Managed Services Agreement",
+    documentTitle: "Master Service Agreement",
     mspName: "Standard Computer",
     recipientName: "Dana Reyes",
     url: LIVE,
@@ -192,7 +192,7 @@ test("the subject carries [TEST] and the real subject behind it", () => {
   const message = composed();
   assert.equal(message.subject, `${TEST_SUBJECT_PREFIX}${real().subject}`);
   assert.match(message.subject, /^\[TEST\] /);
-  assert.match(message.subject, /Managed Services Agreement from Standard Computer/);
+  assert.match(message.subject, /Master Service Agreement from Standard Computer/);
 });
 
 test("GH #51's banner line is present verbatim, naming the real recipient", () => {
@@ -217,9 +217,9 @@ test("the real message's own wording survives the banner", () => {
   // The point of a test send is reading the REAL email. A banner that
   // replaced the body would make this feature worthless.
   const message = composed();
-  assert.match(message.text, /Standard Computer has sent you a Managed Services Agreement/);
+  assert.match(message.text, /Standard Computer has sent you a Master Service Agreement/);
   assert.match(message.text, /Hello Dana Reyes,/);
-  assert.match(message.html, /Review and accept your Managed Services Agreement/);
+  assert.match(message.html, /Review and accept your Master Service Agreement/);
 });
 
 test("the html is one document, not a document nested in a document", () => {
@@ -227,7 +227,7 @@ test("the html is one document, not a document nested in a document", () => {
   assert.equal(message.html.match(/<html>/g)?.length, 1, "nested <html> in the test email");
   assert.equal(message.html.match(/<body>/g)?.length, 1, "nested <body> in the test email");
   // And the real email's own markup is still in there.
-  assert.match(message.html, /<strong>Managed Services Agreement<\/strong>/);
+  assert.match(message.html, /<strong>Master Service Agreement<\/strong>/);
 });
 
 test("the banner escapes a recipient label that contains markup", () => {

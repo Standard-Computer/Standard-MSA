@@ -127,7 +127,7 @@ A fresh install has **zero documents** — `/legal` is empty and there is
 nothing to send until you author one. From the home page, open
 **Documents**:
 
-1. **Import a starter template** (Managed Services Agreement, Coastal
+1. **Import a starter template** (Master Service Agreement, Coastal
    Networks MSA, HIPAA Business Associate Agreement, Website Terms of Use)
    or create a blank document and
    paste your own text. Templates arrive as *your* draft — the body is
@@ -154,13 +154,28 @@ the acceptance. They carry no signature block for that reason, and they say
 in section 5 that they do not govern the services your MSA governs.
 
 **There are two MSAs on the shelf, and you publish one of them.** The
-*Managed Services Agreement* is the labelled default. The *Coastal Networks
+*Master Service Agreement* is the labelled default. The *Coastal Networks
 MSA* — named in the picker after the firm that contributed it — is a longer,
 more prescriptive alternative written for an MSP serving dental practices and
 other HIPAA covered entities. Both are tokenised the same way, so either
 arrives naming **your** company: the contributor's name stays on the gallery
-label and never reaches the document you publish, which is titled *Master
-Service Agreement* at `/legal/master-service-agreement`.
+label and never reaches the document you publish.
+
+**Both of them publish under the same title**, *Master Service Agreement* —
+that is the correct name for either, so neither is retitled to avoid the
+clash. What tells them apart is the **URL**, which is fixed when you import
+and is never the same for two documents:
+
+| Starter | Gallery label | Published at |
+| --- | --- | --- |
+| The default | *Master Service Agreement* | `/legal/msa` |
+| The contributed alternative | *Coastal Networks MSA* | `/legal/master-service-agreement` |
+
+So pick by the **gallery label** when you import, and read the **slug** —
+not the title — when you are looking at a list of documents afterwards.
+Every operator screen that lists documents prints it next to the title for
+exactly this reason: `/documents`, the `/legal` index, the recipient picker
+on `/sends/new`, and the prompt you get when publishing the second one.
 
 Importing both is fine — they are two drafts, and a draft is public nowhere.
 **Publishing** the second one is where the install asks you to choose, because
@@ -188,7 +203,7 @@ skips the question. BAAs and Website Terms are unaffected: publishing one
 retires nothing, and two BAAs for two clients can be in force at once.
 
 **The MSA starter has commercial terms in it, and they are somebody else's.**
-It is a full managed-services agreement contributed to this project — four
+It is a full Master Service Agreement contributed to this project — four
 sections, fifty-odd clauses — rather than a sketch, which is the point: a
 usable starting draft instead of an outline. The brand side of it needs
 nothing from you beyond the install settings above. The *money* side does,

@@ -136,10 +136,24 @@ test("a typed kind is capped at 40 characters and never ends in a hyphen", () =>
   assert.doesNotMatch(stored, /-$/);
   // The cut landing exactly ON a hyphen is the case the second strip exists
   // for. This name's kebab is 41 characters with a hyphen at index 39, so a
-  // plain truncate would store "…-schedule-one-" — a trailing hyphen in a
+  // plain truncate would store "…-schedules-four-" — a trailing hyphen in a
   // label, and in a value the UI echoes back.
-  const onHyphen = "Managed Services Agreement Schedule One A";
-  assert.equal(kindOf(onHyphen), "managed-services-agreement-schedule-one");
+  //
+  // THE LENGTH IS THE FIXTURE. GH #47 renamed this string off the retired
+  // agreement name (src/lib/legal/retiredNames.ts), whose first two words
+  // are two characters LONGER than "Master Service". The obvious rename —
+  // keeping "Schedule One A" — would have left a 39-character kebab that is
+  // never truncated at all, and the assertions below would still pass while
+  // testing nothing. "Schedules Four" buys those two characters back, which
+  // is why those words and not prettier ones.
+  const onHyphen = "Master Service Agreement Schedules Four A";
+  // The premise, asserted rather than left in the comment above: 41 characters
+  // of kebab with a hyphen at index 39. A future rename that shortens this
+  // name fails HERE, loudly, instead of quietly skipping the truncation path.
+  const rawKebab = onHyphen.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  assert.equal(rawKebab.length, 41, "the fixture must be longer than the 40-character cap");
+  assert.equal(rawKebab[DOCUMENT_KIND_MAX_LENGTH - 1], "-", "the cut must land ON a hyphen");
+  assert.equal(kindOf(onHyphen), "master-service-agreement-schedules-four");
   assert.doesNotMatch(kindOf(onHyphen), /-$/);
   assert.equal(kindOf(onHyphen).length, 39, "the exposed hyphen must be stripped, not kept");
   // Every normalized kind is a legal kebab label. Checked as a flat
@@ -327,10 +341,12 @@ test("the starter set ships: the SHA-2970 pair, the SHA-4501 terms and GH #42's 
     STARTER_TEMPLATES.length,
     "two starters would import to the same document slug",
   );
-  // The starter's title is the document's own name. It is NOT the same string
-  // as documentKindLabel("msa") asserted above — that one labels the kind and
-  // stays "Master Service Agreement".
-  assert.equal(starterTemplate("msa")?.title, "Managed Services Agreement");
+  // The starter's title is the document's own name. Since GH #47 it is the
+  // SAME string as documentKindLabel("msa") asserted above — the label always
+  // said "Master Service Agreement" and the document has now been renamed
+  // onto it. The two are still separate values with separate reasons to
+  // exist (one labels the kind, one names the document); they just agree.
+  assert.equal(starterTemplate("msa")?.title, "Master Service Agreement");
   assert.equal(starterTemplate("hipaa-baa")?.title, "HIPAA Business Associate Agreement");
   assert.equal(starterTemplate("website-terms")?.title, "Website Terms of Use");
   assert.equal(starterTemplate("nope"), null);

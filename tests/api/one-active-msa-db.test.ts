@@ -234,7 +234,7 @@ test("the operator screen refuses a second MSA and names the one in force", asyn
   assert.match(target, /retire=msa/, "the confirm link does not carry the conflicting slug");
   assert.ok(target.includes(`versionId=${second.versionId}`), "the confirm link lost the version");
   const msg = message(target);
-  assert.match(msg, /Managed Services Agreement/);
+  assert.match(msg, /Master Service Agreement/);
   assert.match(msg, /\/legal\/msa/);
 
   // NOTHING WAS WRITTEN. This is the half a refusal can quietly get wrong:
@@ -269,7 +269,7 @@ test("the API refuses a second MSA with 409 conflict, and writes nothing", async
   assert.equal(res.status, 409);
   const body = await res.json();
   assert.equal(body.error.code, "conflict");
-  assert.match(body.error.message, /Managed Services Agreement/);
+  assert.match(body.error.message, /Master Service Agreement/);
   // The machine-readable half: AI callers branch on the code, then need to
   // be told which field to set.
   assert.deepEqual(
@@ -309,7 +309,7 @@ test("confirming on the screen retires the previous MSA and keeps it in history"
   assert.match(target, /ok=1/, `the confirmed publish failed: ${message(target)}`);
   // The operator is told WHAT was superseded and that it stays readable.
   assert.match(message(target), /superseded/);
-  assert.match(message(target), /Managed Services Agreement/);
+  assert.match(message(target), /Master Service Agreement/);
 
   // ONE current MSA, and it is the new one.
   const live = await documents.publishedDocuments();
@@ -448,7 +448,7 @@ test("a new version of the SAME MSA is an ordinary publish — no confirm, no re
 
   // v2 of the document already in force must not conflict with itself.
   const next = await authoring.createDraft(msa.slug, {
-    bodyMarkdown: "## Managed Services Agreement\n\nAmended for {{client_legal_name}}.",
+    bodyMarkdown: "## Master Service Agreement\n\nAmended for {{client_legal_name}}.",
     changelog: "Amended",
   });
   assert.ok(next.ok);
@@ -514,7 +514,7 @@ test("publishing a new version of a RETIRED agreement puts it back in force, alo
   // flagged superseded would hide a document /legal is serving again — and
   // it still may not join the other one as a second current MSA.
   const amended = await authoring.createDraft(first.slug, {
-    bodyMarkdown: "## Managed Services Agreement\n\nBack in force for {{client_legal_name}}.",
+    bodyMarkdown: "## Master Service Agreement\n\nBack in force for {{client_legal_name}}.",
   });
   assert.ok(amended.ok);
   const target = await post(actions.publishDraftAction, {
@@ -590,7 +590,7 @@ test("POST /sends refuses a SUPERSEDED agreement with 409, and writes no send", 
   assert.equal(body.error.code, "conflict");
   assert.match(body.error.message, /superseded/);
   // It names both ends — what was refused and what to send instead.
-  assert.match(body.error.message, /Managed Services Agreement/);
+  assert.match(body.error.message, /Master Service Agreement/);
   assert.match(body.error.message, /Master Service Agreement/);
   assert.deepEqual(
     body.error.details.map((d: { path: string }) => d.path),

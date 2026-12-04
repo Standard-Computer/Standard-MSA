@@ -171,7 +171,7 @@ test("the Document schema describes exactly what serializeDocument emits", () =>
   // a field emitted but undescribed is an undocumented contract, and a field
   // described but not emitted is a promise the install does not keep.
   const emitted = serializeDocument(
-    { slug: "msa", title: "Managed Services Agreement", kind: "msa", retiredAt: null },
+    { slug: "msa", title: "Master Service Agreement", kind: "msa", retiredAt: null },
     1,
   );
   const described = doc.components.schemas.Document as {
@@ -183,7 +183,7 @@ test("the Document schema describes exactly what serializeDocument emits", () =>
   // `versions` is the documented OPTIONAL half, emitted only when the caller
   // asked for it, so it is absent above and present here.
   const withVersions = serializeDocument(
-    { slug: "msa", title: "Managed Services Agreement", kind: "msa", retiredAt: new Date(0) },
+    { slug: "msa", title: "Master Service Agreement", kind: "msa", retiredAt: new Date(0) },
     1,
     [],
   );
@@ -217,7 +217,7 @@ test("the Send schema describes exactly what serializeSend emits", () => {
     },
     documentVersion: {
       version: 1,
-      document: { slug: "msa", title: "Managed Services Agreement", retiredAt: null },
+      document: { slug: "msa", title: "Master Service Agreement", retiredAt: null },
     },
     acceptance: null,
   };

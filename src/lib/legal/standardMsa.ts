@@ -1,7 +1,7 @@
 // Sean's StandardMSA v2, the bundled default MSA starter (SHA-5802 / GH #35).
 //
 // WHERE THIS TEXT CAME FROM, and why that matters: it is the placeholder-form
-// body of the Managed Services Agreement published as version `c2d44d43`,
+// body of the Master Service Agreement published as version `c2d44d43`,
 // posted by the author to Standard-MSA GH #35 (comment 7383196815,
 // 2026-12-03) for this purpose, with the five pre-publish merge-field fixes
 // already in it. GH #35 is explicit that the FILLED live page is a language
@@ -117,11 +117,11 @@ export const STANDARD_MSA_DEFAULTS = {
   service_quality_reduction_percent: "20",
 } as const satisfies Record<string, string>;
 
-export const STANDARD_MSA_BODY = `## Managed Services Agreement
+export const STANDARD_MSA_BODY = `## Master Service Agreement
 
 ### Parties and Relationship
 
-This Managed Services Agreement (the "Agreement") is entered into between **{{msp_legal_name}}** ({{msp_address}}) and/or its affiliates (together, the “Provider”) and **{{client_legal_name}}**, of {{client_address}} (the “Client”).
+This Master Service Agreement (the "Agreement") is entered into between **{{msp_legal_name}}** ({{msp_address}}) and/or its affiliates (together, the “Provider”) and **{{client_legal_name}}**, of {{client_address}} (the “Client”).
 
 This Agreement is a standing agreement. It is entered into and takes effect simultaneously with Client’s first engagement of Provider, whether by accepting a quote, order, or Statement of Work, or by requesting or receiving any services from Provider. It governs that first engagement and every later engagement between the parties, including all quotes, orders, and Statements of Work, unless a later written agreement signed by both parties expressly states otherwise. Where this Agreement is attached to a quote, including {{quote_number}}, it applies to that quote and to all other engagements.
 
@@ -707,7 +707,7 @@ Client accepts this Agreement, and acknowledges complete acceptance of all of it
 
 Any ongoing service work, each renewal, each new or added service, and any payment made toward any fee under this Agreement each stand as acceptance of the terms of this Agreement, regardless of circumstance or time-point of signing. Each such act constitutes acceptance of the version of this Agreement published at {{msp_legal_url}} at that time, and Client’s continued receipt of services after an updated version is published constitutes acceptance of the updated version. Client is responsible for reviewing this Agreement at {{msp_legal_url}} before accepting any quote or paying any invoice.
 
-Where the parties elect to sign this Managed Services Agreement, they do so below. The absence of a signature does not affect the validity or enforceability of this Agreement.
+Where the parties elect to sign this Master Service Agreement, they do so below. The absence of a signature does not affect the validity or enforceability of this Agreement.
 
 #### Provider
 

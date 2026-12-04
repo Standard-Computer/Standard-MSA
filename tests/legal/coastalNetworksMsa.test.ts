@@ -1,7 +1,7 @@
 // SHA-5853 / GH #42: the Coastal Networks MSA starter is a TRANSCRIPTION,
 // and this file is the pin that says so.
 //
-// The body is 62k characters of a Managed Service Agreement contributed for
+// The body is 62k characters of a Master Service Agreement contributed for
 // bundling. No human eyeballs that, and a later drive-by edit — a reflowed
 // paragraph, a "tidied" title, a dropped clause — would reach a published
 // agreement with nothing to catch it. So the shipped module is held against

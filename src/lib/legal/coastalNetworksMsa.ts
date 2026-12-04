@@ -1,6 +1,6 @@
 // The Coastal Networks MSA, the second bundled MSA starter (SHA-5853 / GH #42).
 //
-// WHERE THIS TEXT CAME FROM. It is the TOKENIZED form of a Managed Service
+// WHERE THIS TEXT CAME FROM. It is the TOKENIZED form of a Master Service
 // Agreement the author contributed to Standard-MSA GH #42 for bundling,
 // posted as that issue's first comment (comment 7388712337, 2026-12-03)
 // because the body is past GitHub's issue-body size limit. The tokenization

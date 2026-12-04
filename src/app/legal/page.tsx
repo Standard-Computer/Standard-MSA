@@ -63,7 +63,13 @@ export default async function LegalIndexPage() {
                 {doc.title}
               </Link>
               <p className="mt-1 text-sm text-slate-500">
-                v{current.version}
+                {/* The slug, beside the title (GH #47 §5). Two documents can
+                    legitimately carry the same title — since the rename the
+                    default MSA and the Coastal starter both read "Master
+                    Service Agreement" — and the slug is what distinguishes
+                    them, so a visitor citing a version can say WHICH one. */}
+                /legal/{doc.slug}
+                {" · "}v{current.version}
                 {current.publishedAt ? ` · effective ${current.publishedAt.toISOString().slice(0, 10)}` : ""}
                 {/* The unique version ID the intro promises (AC11). Omitted
                     rather than shown blank on a row the backfill has not

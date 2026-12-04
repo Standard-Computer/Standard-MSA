@@ -268,14 +268,14 @@ decision stated explicitly:
 # Another MSA is already published -> nothing happens.
 curl -s -X POST -H "$AUTH" "$BASE/documents/master-service-agreement/versions/1/publish"
 # -> 409 { "error": { "code": "conflict",
-#            "message": "“Managed Services Agreement” (/legal/msa) is the MSA currently in force…",
+#            "message": "“Master Service Agreement” (/legal/msa) is the MSA currently in force…",
 #            "details": [ { "path": "retirePrevious", "message": "Set retirePrevious: true…" } ] } }
 
 # Say so, and the previous one is retired in the SAME transaction.
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"retirePrevious":true}' \
   "$BASE/documents/master-service-agreement/versions/1/publish"
-# -> 200 { …, "retired": { "slug": "msa", "title": "Managed Services Agreement" } }
+# -> 200 { …, "retired": { "slug": "msa", "title": "Master Service Agreement" } }
 ```
 
 - Without `retirePrevious`, the 409 writes **nothing** — the draft stays a
