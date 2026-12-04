@@ -21,6 +21,10 @@
 //                            Send.reminderEnabledAt / Send.reminderStopMode
 //   SHA-5898 Part B       -> SchedulerState (the in-process scheduler's
 //                            "last ran" readout; one singleton row)
+//   SHA-5899 Part A       -> Recipient.addressLine1/addressLine2/city/state/
+//                            postalCode/country (a STRUCTURED address beside
+//                            the free-text `address`, which is untouched),
+//                            plus SnailMailLetter
 // Schema changes are add-only (company standing bar).
 
 generator client {
@@ -83,10 +87,10 @@ model MspIdentity {
 // ── Legal documents and versions (SHA-2957) ─────────────────────────────────
 
 model LegalDocument {
-  id        Int                    @id @default(autoincrement())
-  slug      String                 @unique // e.g. "msa", "hipaa-baa"
-  title     String
-  kind      String                 @default("msa")
+  id               Int                    @id @default(autoincrement())
+  slug             String                 @unique // e.g. "msa", "hipaa-baa"
+  title            String
+  kind             String                 @default("msa")
   // SHA-5853 / GH #42: superseded, and when. An install may BUNDLE two MSA
   // starters but may only have one MSA in force at a time, so publishing a
   // second one retires the first — set here, in the same transaction as that
@@ -104,14 +108,17 @@ model LegalDocument {
   // Null means in force. The way back is forward-only and explicit:
   // publishing a new version of a retired document clears this in the same
   // transaction, because /legal would then be serving it again.
-  retiredAt DateTime?
-  createdAt DateTime               @default(now())
-  updatedAt DateTime               @updatedAt
-  versions  LegalDocumentVersion[]
+  retiredAt        DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  versions         LegalDocumentVersion[]
   // SHA-5896 / GH #53: the Stannp letter template mapped to this agreement,
   // if the operator has mapped one. Prisma requires the back-relation field;
   // it adds no column and no SQL, and nothing in the legal module reads it.
-  stannpTemplate StannpTemplateMap?
+  stannpTemplate   StannpTemplateMap?
+  // SHA-5899 / GH #54: the letters posted about this agreement. Back-relation
+  // only — same deal as the line above, no column and no SQL.
+  snailMailLetters SnailMailLetter[]
 }
 
 model LegalDocumentVersion {
@@ -221,19 +228,16 @@ model MonitorState {
  * (SHA-5898 / GH #52 § 3). Singleton, same convention as MonitorState and
  * LegalSettings: a missing row resolves to "never ran" and the first tick
  * creates it.
- *
  * #52 § 3 asks for this by name: the failure mode to design against is a
  * reminder feature that silently never fires, and an operator cannot tell a
  * live scheduler from a dead one without a timestamp. The readout is on
  * Settings → Email (Part C owns the Reminders panel), via the accessor in
  * src/lib/scheduler/state.ts.
- *
  * NOT a history table. One row, not one per tick: a tick every five minutes
  * is ~105k rows a year, and the question an operator has is "is it alive
  * right now", not "what did it do in March". The per-job counts a tick
  * produced are already durable in the things it wrote — the email queue's
  * attempts, the webhook deliveries, the SendReminder ledger.
- *
  * `lastDetail` is a one-line per-job summary (`reminders sent=2 skipped=1`).
  * No secrets reach it: the jobs return count objects, and a job that threw
  * contributes its error MESSAGE only, truncated — provider error strings are
@@ -243,13 +247,19 @@ model MonitorState {
 model SchedulerState {
   id          Int       @id @default(autoincrement())
   lastTickAt  DateTime?
-  /** How long the last tick took, milliseconds. */
+  /**
+   * How long the last tick took, milliseconds.
+   */
   lastTickMs  Int?
   lastOutcome String? // ok|partial|failed
   lastDetail  String?
-  /** internal = the in-process timer; cron = an external GET /api/cron/*. */
+  /**
+   * internal = the in-process timer; cron = an external GET /api/cron/*.
+   */
   lastSource  String?
-  /** Ticks recorded since this install started counting. */
+  /**
+   * Ticks recorded since this install started counting.
+   */
   tickCount   Int       @default(0)
   updatedAt   DateTime  @updatedAt
 }
@@ -257,15 +267,36 @@ model SchedulerState {
 // ── Recipients and sends (SHA-2959) ─────────────────────────────────────────
 
 model Recipient {
-  id          Int      @id @default(autoincrement())
-  email       String
-  fullName    String?
-  companyName String?
-  legalName   String?
-  address     String?
-  phone       String?
-  createdAt   DateTime @default(now())
-  sends       Send[]
+  id           Int      @id @default(autoincrement())
+  email        String
+  fullName     String?
+  companyName  String?
+  legalName    String?
+  // The ORIGINAL free-text address, and still the one every email send and
+  // every `{{client_address}}` merge reads first. Nothing in SHA-5899 writes,
+  // rewrites or deprecates it: the structured columns below sit BESIDE it.
+  address      String?
+  phone        String?
+  // SHA-5899 / GH #54: the structured address a printed letter needs, since
+  // Stannp addresses an envelope from separate `address1`/`city`/`zipcode`/
+  // `country` parameters and cannot parse one free-text blob.
+  //
+  // All nullable with NO backfill and no default — NULL means "not captured",
+  // read exactly the way `Send.origin` and `Send.reminderEnabledAt` above
+  // document it. In particular `country` is NOT defaulted to 'US' here: a
+  // country this app invented would be printed on an envelope, and the only
+  // place a default belongs is where a US-region letter is actually built.
+  //
+  // An existing install therefore upgrades with every one of these NULL and
+  // every email send behaving identically.
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  state        String?
+  postalCode   String?
+  country      String? // ISO 3166-1 alpha-2, e.g. US. Never guessed.
+  createdAt    DateTime @default(now())
+  sends        Send[]
 }
 
 // One outbound MSA to one recipient: its own unique token/URL, recipient
@@ -299,6 +330,9 @@ model Send {
   events            SendEvent[]
   acceptance        AcceptanceRecord?
   reminders         SendReminder[]
+  // SHA-5899 / GH #54: a printed letter is a DELIVERY CHANNEL of this send,
+  // not a thing of its own, which is why it hangs here. Back-relation only.
+  snailMailLetters  SnailMailLetter[]
 
   // The operator list orders `createdAt desc, id desc` and pages in SQL
   // (SHA-5893): createdAt alone is not unique, and an unstable sort repeats
@@ -314,9 +348,12 @@ model SendEvent {
   // `reminder_sent` and `reminder_stopped` (SHA-5898) are in this vocabulary
   // and have NO status effect: see EVENT_STATUS in src/lib/sends/lifecycle.ts.
   // `reminder_stopped` is the recipient opting out of reminders for this one
-  // send and is NOT a decline — the agreement is still open. The list here and
+  // send and is NOT a decline — the agreement is still open. `letter_created`
+  // and `letter_status` (SHA-5899) have no status effect either: a printed
+  // letter is another channel we pushed the SAME agreement down, so it says
+  // nothing about what the recipient did with it. The list here and
   // SEND_EVENT_TYPES there are asserted to match in tests/sends/lifecycle.test.ts.
-  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced|reminder_sent|reminder_stopped
+  type       String // created|sent|delivered|opened|clicked|viewed|accepted|declined|bounced|reminder_sent|reminder_stopped|letter_created|letter_status
   occurredAt DateTime @default(now())
   ip         String?
   userAgent  String?
@@ -348,12 +385,10 @@ model AcceptanceRecord {
  * create-on-first-write in src/lib/sends/reminders/policy.ts — rather than a
  * fixed primary key, so a fresh install carries NO row at all and a missing
  * row resolves to these defaults.
- *
  * `enabled` defaults to FALSE and that default is load-bearing twice: as the
  * column default, and as the resolved value of a MISSING row. #52's
  * acceptance is "no surprise emails after deploy" on an existing install, and
  * both a never-written policy and a deleted one have to mean silence.
- *
  * Off keeps every other setting. Nothing here is deleted on a switch-off, and
  * the decision engine returns a `none` outcome rather than ledger rows while
  * the policy is off, so flipping it back On resumes with the schedule intact
@@ -374,7 +409,6 @@ model ReminderPolicy {
  * — in code, in the same create-on-first-write path as the policy row, so a
  * `migrate deploy` on its own seeds nothing and an install that never opens
  * the panel sends nothing.
- *
  * REMOVING A STEP ARCHIVES IT. `SendReminder` rows carry `stepId`, so a hard
  * delete would either break that reference or erase the record of a reminder
  * that really was sent — and those rows are the trail an operator reads to
@@ -397,11 +431,9 @@ model ReminderStep {
 /**
  * The ledger: one row per (send, step) once that step has been resolved,
  * `sent` or `skipped` with a reason.
- *
  * `@@unique([sendId, stepId])` IS the idempotency story for the sweep Part B
  * adds: two overlapping ticks both deciding day 3 is due cannot both insert,
  * so a step fires at most once per send however often the scheduler runs.
- *
  * `outboundId` is a STRING because EmailOutbound.id is a uuid string, and it
  * carries no foreign key — deliberately, matching the rest of this lane:
  * there is no FK from Send to EmailOutbound either (the join is `toAddress`
@@ -681,7 +713,6 @@ model EmailCredentialAudit {
  * One stored credential per integration slug. Only `stannp` is valid today
  * (src/lib/secrets/integration.ts's INTEGRATION_SLUGS); the column is a slug
  * rather than an enum so a second integration is an add-only change.
- *
  * No plaintext column, and no column that could hold one. `last4` is the
  * UI's presence hint and is empty for secrets shorter than 8 characters.
  */
@@ -716,34 +747,31 @@ model IntegrationCredentialAudit {
  * The Snail Mail settings singleton (GH #53 § 1). NON-SECRET by construction:
  * the API key lives in IntegrationCredential, and nothing here is a value an
  * operator would mind in a backup.
- *
  * Singleton the way LegalSettings is one — `findFirst({ orderBy: { id } })`
  * plus create-on-first-write (src/lib/snailmail/settings.ts) — rather than a
  * second convention with a fixed primary key.
- *
  * NO base-URL column, deliberately. The region is a code constant
  * (STANNP_BASE_URL), because an operator-supplied base URL is a place to send
  * the API key that this app gets to choose, and choosing it once in code is
  * the whole mitigation.
  */
 model StannpSettings {
-  id             Int      @id @default(autoincrement())
-  enabled        Boolean  @default(false)
+  id            Int      @id @default(autoincrement())
+  enabled       Boolean  @default(false)
   // Default ON: live mode must be a deliberate switch, never a default or an
   // accident of a missing row. A letter costs real money and cannot be
   // un-posted, so the safe value is also the default value.
-  testMode       Boolean  @default(true)
-  defaultAddons  String? // e.g. "FIRST_CLASS" — passed through to Stannp verbatim
-  defaultTags    String? // operator's own tags, passed through verbatim
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  testMode      Boolean  @default(true)
+  defaultAddons String? // e.g. "FIRST_CLASS" — passed through to Stannp verbatim
+  defaultTags   String? // operator's own tags, passed through verbatim
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
 /**
  * One row per agreement: which prebuilt Stannp template holds that document's
  * cover letter plus body, and which published version the operator attests
  * the template currently contains.
- *
  * `confirmedVersion` is an ATTESTATION, not a derivation. Nothing in this app
  * can read what a Stannp template says, so the operator states it; a null
  * means "not attested", which #54 can surface rather than guess.
@@ -757,4 +785,71 @@ model StannpTemplateMap {
   confirmedVersion Int?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
+}
+
+/**
+ * One letter posted (or test-rendered) about one send (SHA-5899 / GH #54 § 3).
+ * A record, never evidence: `SendEvent` stays the append-only trail, and a
+ * LIVE letter appends `letter_created` there (GH #54's Part B). Test-mode
+ * results live ONLY here, so they cannot reach the funnel, the filters, the
+ * reminders or a webhook.
+ * ── Why `liveMailRound Int?` is the double-post guard ──────────────────────
+ * The spec wants three things at once, and they are what the shape has to
+ * satisfy together:
+ * 1. one LIVE letter per (send, template) — posting twice costs the
+ * operator real money and cannot be un-posted;
+ * 2. unless they explicitly choose "Mail again", which must succeed;
+ * 3. while TEST-mode rows stay freely repeatable, because Part C runs
+ * `test=true` batches over the same recipients again and again.
+ * A plain `@@unique([sendId, stannpTemplateId])` fails 2 and 3. Adding
+ * `testMode` to that tuple — `@@unique([sendId, stannpTemplateId, mailRound,
+ * testMode])` — still fails 3: two test rows for one pair share
+ * `mailRound = 1` and `testMode = true`, so the second collides. Sharing one
+ * counter between test and live rows to dodge that would let a few dozen test
+ * batches push the live ordinal to 47, destroying the one thing the ordinal
+ * is for ("how many times was this client actually mailed").
+ * So the ordinal itself carries the distinction. `liveMailRound` is the LIVE
+ * mailing ordinal for this (send, template): 1 for the first live letter, 2
+ * after a "Mail again", and NULL on a test row — NULL meaning "this row is
+ * not a live mailing". SQLite treats NULLs as distinct in a unique index, so
+ * test rows never collide with each other or with a live row, while a second
+ * live post at round 1 is refused by the database rather than by a code path
+ * somebody can forget to call.
+ * `testMode` stays its own column: it is what the screens render and what
+ * decides whether a `SendEvent` is written, and deriving it from
+ * `liveMailRound === null` at every read would be the same fact spelled two
+ * ways. tests/snailmail/letter-db.test.ts pins the invariant that the two
+ * agree, plus all three polarities above.
+ */
+model SnailMailLetter {
+  id               Int           @id @default(autoincrement())
+  sendId           Int
+  send             Send          @relation(fields: [sendId], references: [id])
+  documentId       Int
+  document         LegalDocument @relation(fields: [documentId], references: [id])
+  stannpTemplateId Int
+  // Null until Stannp answers — and null FOREVER on a create that timed out,
+  // which GH #54 § 5 forbids auto-retrying because the outcome is unknown.
+  stannpLetterId   String?
+  status           String // the last status string Stannp reported, verbatim
+  testMode         Boolean       @default(true)
+  // The live mailing ordinal, NULL on a test row. See the note above — this
+  // column IS the double-post guard, with the unique index below.
+  liveMailRound    Int?
+  // Money as a STRING, not a float: this is a cost Stannp quoted and an
+  // operator will reconcile against an invoice, and binary floating point is
+  // not a thing to store a charge in. SQLite has no decimal type, so the
+  // decimal is kept verbatim as Stannp sent it.
+  cost             String?
+  // The sample PDF (test mode) or tracking URL Stannp returned.
+  pdfUrl           String?
+  // Redacted before it is written (GH #54 § 5): never the API key, never the
+  // request payload, never an address.
+  lastError        String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([sendId, stannpTemplateId, liveMailRound])
+  @@index([status])
+  @@index([sendId, createdAt])
 }
