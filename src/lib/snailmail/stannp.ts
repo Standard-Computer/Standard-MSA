@@ -204,6 +204,20 @@ export function deadlineMs(options: StannpCallOptions): number {
 }
 
 /**
+ * The fetch to use: the caller's, or the platform's.
+ *
+ * The cast narrows the platform `fetch` to FetchLike, which is a structural
+ * SUBSET of it — FetchLike requires `method` and `headers`, and uses only
+ * `status` and `text()` off the response, all of which the real `fetch`
+ * provides. One cast in one place rather than one per call site, and a
+ * narrowing rather than an `any`: a stub that did not satisfy FetchLike would
+ * still be a type error at its own call.
+ */
+function resolveFetch(options: StannpCallOptions): FetchLike {
+  return options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+}
+
+/**
  * Build a Stannp URL.
  *
  * Takes no credential and has no query-parameter path for one, which is how
@@ -406,7 +420,7 @@ export async function listTemplates(
 ): Promise<StannpResult<StannpTemplate[]>> {
   const resolved = await stannpKey();
   if (!resolved.ok) return resolved;
-  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const fetchImpl = resolveFetch(options);
   const outcome = await call(
     "templates/list",
     { method: "GET" },
@@ -465,7 +479,7 @@ export async function createLetter(
 ): Promise<StannpResult<StannpLetter>> {
   const resolved = await stannpKey();
   if (!resolved.ok) return resolved;
-  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const fetchImpl = resolveFetch(options);
 
   const form = new URLSearchParams();
   form.set("template", String(input.templateId));
@@ -516,7 +530,7 @@ export async function getLetter(
 ): Promise<StannpResult<StannpLetter>> {
   const resolved = await stannpKey();
   if (!resolved.ok) return resolved;
-  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const fetchImpl = resolveFetch(options);
   const outcome = await call(
     `letters/get/${encodeURIComponent(String(id))}`,
     { method: "GET" },
