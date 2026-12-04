@@ -2,8 +2,10 @@ import { Prisma } from "@prisma/client";
 import { enqueueSendEventWebhooks } from "@/lib/api/webhooks";
 import { prisma } from "@/lib/db";
 import { normalizeRecipientInput, type RecipientInput, type RecipientInputLike } from "./fields";
+import { SEND_LIST_ORDER } from "./filters";
 import { advanceStatus, type SendEventType } from "./lifecycle";
 import { recipientMergeVars } from "./merge";
+import type { SendOrigin } from "./origin";
 import { newSendToken } from "./tokens";
 
 // Send persistence (SHA-2959). The ONLY writer of Send, SendEvent and
@@ -154,10 +156,18 @@ export type CreatedSend = {
  * later send, but what this agreement says must be what was rendered when it
  * was sent — so the document merges `mergedVarsJson`, never a live re-read
  * of the recipient.
+ *
+ * `origin` is REQUIRED and has no default (SHA-5893 / GH #50). Sean could not
+ * tell his API-created sends apart from operator ones, and a defaulted
+ * parameter is how a third creation door would silently inherit the wrong
+ * answer. There are exactly two callers — `createAndSendAction`
+ * (src/app/sends/actions.ts) and `POST /api/v1/sends` — and both must say
+ * which door they are. Existing rows keep NULL; nothing backfills them.
  */
 export async function createSend(
   documentVersionId: number,
   raw: RecipientInputLike,
+  origin: SendOrigin,
 ): Promise<CreatedSend> {
   const input = normalizeRecipientInput(raw);
   const sendId = await prisma.$transaction(async (tx) => {
@@ -169,6 +179,7 @@ export async function createSend(
         token: newSendToken(),
         documentVersionId,
         recipientId: recipient.id,
+        origin,
         mergedVarsJson: JSON.stringify(recipientMergeVars(merged)),
       },
     });
@@ -193,9 +204,30 @@ export async function sendByToken(token: string): Promise<SendWithTrail | null> 
   return prisma.send.findUnique({ where: { token }, include: SEND_INCLUDE });
 }
 
-/** Every send, newest first — the operator list and the funnels. */
+/** Every send, newest first — the update-notice and evidence readers. */
 export async function allSends(): Promise<SendWithTrail[]> {
-  return prisma.send.findMany({ include: SEND_INCLUDE, orderBy: { createdAt: "desc" } });
+  return prisma.send.findMany({ include: SEND_INCLUDE, orderBy: SEND_LIST_ORDER });
+}
+
+/**
+ * One page of sends matching `where`, newest first — the operator list
+ * (SHA-5893 / GH #50).
+ *
+ * The `where` is built from filters.ts's fragments by its caller, which is
+ * why this takes one rather than a filter vocabulary of its own: the list,
+ * the chip counts and (in Part B) the bulk actions all have to be selecting
+ * from the same definition, and a second vocabulary here is how they would
+ * drift apart.
+ *
+ * `SEND_LIST_ORDER` is `createdAt desc, id desc`, not `createdAt` alone —
+ * see the note on it for why OFFSET paging needs the tiebreak.
+ */
+export async function allSendsWhere(
+  where: Prisma.SendWhereInput,
+  skip: number,
+  take: number,
+): Promise<SendWithTrail[]> {
+  return prisma.send.findMany({ where, include: SEND_INCLUDE, orderBy: SEND_LIST_ORDER, skip, take });
 }
 
 /** Sends of any version of one document — the update-notice audience pool. */

@@ -88,7 +88,11 @@ export async function createAndSendAction(formData: FormData): Promise<void> {
     finish("/sends/new", false, validation.error);
   }
 
-  const { send } = await createSend(documentVersionId, validation.input);
+  // "operator" (SHA-5893 / GH #50): this is the /sends/new form, behind
+  // requireOperator(). `createSend` takes the origin as a required parameter
+  // with no default precisely so this door and the API's cannot both end up
+  // recording whichever one somebody wrote a default for.
+  const { send } = await createSend(documentVersionId, validation.input, "operator");
   const identity = await prisma.mspIdentity.findFirst({ orderBy: { id: "asc" } });
   const dispatched = await dispatchSend(send, identity?.name ?? null);
 

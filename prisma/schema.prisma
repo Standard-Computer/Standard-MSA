@@ -229,11 +229,21 @@ model Send {
   recipient         Recipient            @relation(fields: [recipientId], references: [id])
   mergedVarsJson    String               @default("{}") // variables as merged at send time
   status            String               @default("created") // created|sent|delivered|opened|accepted|declined|bounced
+  // Which door created this send (SHA-5893 / GH #50): operator|api, NULL for
+  // every row that predates the column. NULL means "not recorded" and renders
+  // as "—", never guessed: a Send row is acceptance evidence, so an inferred
+  // origin on one would be a fact we made up. No backfill, add-only.
+  origin            String? // operator|api
   createdAt         DateTime             @default(now())
   sentAt            DateTime?
   acceptedAt        DateTime?
   events            SendEvent[]
   acceptance        AcceptanceRecord?
+
+  // The operator list orders `createdAt desc, id desc` and pages in SQL
+  // (SHA-5893): createdAt alone is not unique, and an unstable sort repeats
+  // or skips rows across page boundaries.
+  @@index([createdAt, id])
 }
 
 // Append-only lifecycle log, kept as acceptance evidence.
