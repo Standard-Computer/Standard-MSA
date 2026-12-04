@@ -121,6 +121,60 @@ Notes on `POST /sends`:
   `{"sendUpdateNotices": true}` to notify holders of older versions —
   notices are opt-in per request, never automatic).
 
+### Delivering a send later (SHA-5959 / GH #51 §3)
+
+`POST /sends/{id}/deliver` (`sends:write`) mails an existing send's unique
+link. It is the other half of `"deliver": false`: create the send, hand the
+URL to your own templates or hold it, and ask this app to mail it when you
+are ready.
+
+```sh
+# 1. Create without mailing.
+curl -s -X POST -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"client@example.com","deliver":false}' "$BASE/sends"
+# -> 201 { "id": 12, …, "delivery": { "attempted": false, "ok": false, "error": null } }
+
+# 2. Mail it.
+curl -s -X POST -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" \
+  "$BASE/sends/12/deliver"
+# -> 200 { "id": 12, "status": "sent", …,
+#          "delivery": { "attempted": true, "ok": true, "error": null },
+#          "skipped": null }
+```
+
+- The body is the **same object `POST /sends` returns**, plus `skipped`. No
+  request body is needed.
+- **A send that did not need mailing is a `200`, not an error.** `skipped`
+  then names which rule refused it and `delivery` reads
+  `attempted: false` with the same reason in `error`:
+
+  | `skipped.code` | Means |
+  |---|---|
+  | `signed` | Already accepted. Asking again would invite a second signature on something executed. |
+  | `superseded` | The agreement behind it has been replaced, so its signature link no longer works. |
+  | `alreadySent` | An email for it has already gone out — either a `sent` event on the trail, or a delivered outbound row whose projection never reached it. |
+  | `inFlight` | An attempt is already queued or in flight. Wait; it has not gone out yet. |
+  | `noAddress` | The recipient's address is not a usable address. |
+
+  Branch on `code`, not on the sentences. The authoritative list is
+  `GET /api/v1/openapi.json`.
+- **Safe to retry, with or without `Idempotency-Key`.** The header is the
+  stronger guarantee — the same key replays the first response. Without it,
+  a second call re-reads the rules above and skips (`inFlight` or
+  `alreadySent`), because `sendEmail` records its outbound row before it
+  dials anything. So an at-least-once caller cannot double-mail a customer,
+  and hitting `alreadySent` on a retry is the system working, not a failure.
+- **A send whose only delivery attempt FAILED is eligible**, and is the row
+  this endpoint most exists for. `deliveryFailed=true` on `GET /sends` finds
+  them.
+- These are the same rules, from the same module, that the operator's bulk
+  **Send now** applies — re-read at the moment of dispatch, not at the moment
+  you asked. Delivery itself goes through the same path a send mailed from
+  the screen does, so the `sent` / `delivered` / `opened` / `clicked` events
+  and their webhooks are identical.
+- `404` for an unknown send (and for an id that could not be one).
+
 ### Filtering `GET /sends` (SHA-5893 / GH #50)
 
 The operator list's filter chips are available as query parameters, and

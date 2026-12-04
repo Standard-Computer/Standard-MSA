@@ -15,6 +15,28 @@
 export const SELECTED_ID_PARAM = "id";
 
 /**
+ * Every reason a bulk action skips a selected row, as a VALUE (SHA-5959).
+ *
+ * `BulkSkipReason` in ./selection.ts derives its `code` union from this, and
+ * `SendSkipSchema` in src/lib/api/schemas.ts publishes it as the enum
+ * `POST /sends/{id}/deliver` answers with — so the operator's chips and the
+ * API's machine-readable reason are one vocabulary, and a seventh reason is
+ * published automatically rather than reaching an integration undocumented.
+ *
+ * It lives HERE and not beside the type for this module's existing reason:
+ * ./selection.ts imports the Prisma client, and the API schema module must
+ * not. Same split, same file, as the four form names above.
+ */
+export const BULK_SKIP_CODES = [
+  "signed",
+  "superseded",
+  "hasSend",
+  "alreadySent",
+  "inFlight",
+  "noAddress",
+] as const;
+
+/**
  * "Select all that match this filter" checkbox name. Its VALUE is the count
  * the operator was shown, which is what the server re-evaluates against; see
  * `resolveSendSelection` in ./selection.ts.
@@ -61,6 +83,34 @@ export const COPY_NO_SEND_EMAILS_PATH = "/sends/contacts/emails";
  * form that screen renders.
  */
 export const SEND_NOW_PATH = "/sends/send-now";
+
+/**
+ * Where the selection bar's "Preview / send a test" goes (SHA-5959 / GH #51 §2).
+ *
+ * A THIRD destination for the same form, by the same `formAction` trick as
+ * `SEND_NOW_PATH`, and for the same reason: one form means one selection, so
+ * every action in the Actions menu reads the same checkboxes through the same
+ * parser.
+ *
+ * It is a REDIRECTOR and not the screen itself. The preview lives at
+ * `/sends/{id}/preview` — the id is in the PATH, and a GET form submits the
+ * selection as a query string, so something has to resolve "the one row that
+ * is ticked" into that path. That something is a page (src/app/sends/preview),
+ * which resolves the selection server-side exactly as the confirm screen does
+ * and then redirects; it sends no email and writes nothing.
+ */
+export const PREVIEW_ONE_PATH = "/sends/preview";
+
+/**
+ * How many sends "Preview / send a test" takes: ONE.
+ *
+ * #51 §2 asks for the route "when exactly one row is selected", and the
+ * preview is one recipient's copy — there is no such thing as a preview of
+ * 37 agreements. Passed to `resolveSendSelection` as its limit so an
+ * all-that-match selection is refused by the shared gate with the real
+ * numbers, rather than by silently previewing whichever row came first.
+ */
+export const PREVIEW_ONE_LIMIT = 1;
 
 /**
  * How many sends one bulk "Send now" will mail.

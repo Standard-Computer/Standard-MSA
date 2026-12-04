@@ -39,7 +39,11 @@ import {
 } from "./filters";
 import { resolveDeliveryFailedIds } from "./list";
 import { NO_SEND_LIST_ORDER, noSendListWhere } from "./noSend";
-import { SELECT_ALL_MATCHING_PARAM, SELECTED_ID_PARAM } from "./selectionForm";
+import {
+  BULK_SKIP_CODES,
+  SELECT_ALL_MATCHING_PARAM,
+  SELECTED_ID_PARAM,
+} from "./selectionForm";
 import { isSupersededSend } from "./superseded";
 
 /** What the operator chose. */
@@ -178,7 +182,13 @@ export function parseSendSelection(params: URLSearchParams): ParsedSendSelection
  * per action would be a second chip to keep in step with this one.
  */
 export type BulkSkipReason = {
-  code: "signed" | "superseded" | "hasSend" | "alreadySent" | "inFlight" | "noAddress";
+  /**
+   * Derived from `BULK_SKIP_CODES` rather than spelled out again (SHA-5959):
+   * `POST /sends/{id}/deliver` publishes that list as the enum it answers
+   * with, so a code added to one and not the other is a typecheck failure
+   * instead of an undocumented API response.
+   */
+  code: (typeof BULK_SKIP_CODES)[number];
   /** The row's chip. */
   label: string;
   /** The chip's title attribute — why, in a sentence. */
