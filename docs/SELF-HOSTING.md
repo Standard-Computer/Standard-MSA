@@ -410,6 +410,27 @@ What you take on:
   share, and the number on each chip is what you would get by adding it to
   what is already selected. If the list looks short, check whether a chip is
   still active — "Clear all filters" resets it.
+- **Selecting rows, and acting on them**: every row has a checkbox on the
+  left; the box in the header takes the whole page (and shows a dash when
+  only some of it is ticked), and shift-clicking takes a range. Once a page
+  is ticked, a box appears offering **all** the sends that match the current
+  filter — that choice carries the filter rather than the ids, and the
+  server re-counts it when the action runs and **refuses** if the number has
+  moved since you confirmed it, rather than acting on a set you did not
+  choose. Changing a filter, searching or turning the page clears the
+  selection, and the screen says so. Rows that are already signed or
+  superseded can still be selected and carry a *Skipped:* chip saying why a
+  bulk send will pass over them. The Actions menu currently offers **Copy
+  emails** (one address per line, deduplicated, ready to paste); Send now,
+  reminders and letters arrive with their own issues and are listed disabled
+  until then.
+- **"What exactly did this recipient get?"**: the **Preview** link on each
+  row opens their rendered copy read-only. It is behind the operator login,
+  it has no accept or decline button, and it records nothing — no open, no
+  read time — so checking a send never changes its evidence or moves it out
+  of the filter you found it under. Opening the recipient's own link instead
+  *would* record a read against them, which is why the list never links
+  there.
 - **Webhooks not arriving**: check `GET /api/v1/webhooks/{id}/deliveries`
   for per-attempt status codes, and confirm the cron sweep is wired.
   Deliveries refuse private/internal destination addresses by design.
