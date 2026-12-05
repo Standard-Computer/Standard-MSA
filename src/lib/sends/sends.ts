@@ -34,6 +34,9 @@ const SEND_INCLUDE = {
   acceptance: true,
   events: { orderBy: { occurredAt: "asc" } },
   documentVersion: { include: { document: true } },
+  // SHA-6061 / GH #54 § B7: the letter chips' predicates read these, and a
+  // FilterableSend must cost no query — same contract as every include here.
+  snailMailLetters: { orderBy: { createdAt: "asc" } },
 } satisfies Prisma.SendInclude;
 
 export type SendWithTrail = Prisma.SendGetPayload<{ include: typeof SEND_INCLUDE }>;

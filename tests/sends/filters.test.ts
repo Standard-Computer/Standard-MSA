@@ -78,6 +78,7 @@ test("the reminder chips are exclusive and exhaustive over one column", () => {
     events: [{ type: "sent" }],
     acceptance: null,
     documentVersion: { document: { retiredAt: null } },
+    snailMailLetters: [],
   };
   const enabled = { ...base, reminderEnabledAt: new Date("2026-12-01T00:00:00Z") };
   const disabled = { ...base, reminderEnabledAt: null };

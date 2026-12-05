@@ -111,6 +111,10 @@ const SWEEP_INCLUDE = {
   events: { orderBy: { occurredAt: "asc" } },
   documentVersion: { include: { document: true } },
   reminders: true,
+  // Unread by the sweep; loaded so a SweepSend still satisfies
+  // SendWithTrail for `projectDeliverySignalsForSends` after SHA-6061
+  // widened SEND_INCLUDE with the letter relation.
+  snailMailLetters: { orderBy: { createdAt: "asc" } },
 } satisfies Prisma.SendInclude;
 
 type SweepSend = Prisma.SendGetPayload<{ include: typeof SWEEP_INCLUDE }>;

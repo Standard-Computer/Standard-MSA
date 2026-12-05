@@ -18,8 +18,18 @@
 // origin is neither a rung on that ladder nor something a recipient causes;
 // it is a fact about creation, frozen at creation, and never advanced.
 
-/** Every value `Send.origin` may hold. NULL is the fourth, unrecorded case. */
-export const SEND_ORIGINS = ["operator", "api"] as const;
+/**
+ * Every value `Send.origin` may hold. NULL is the unrecorded case.
+ *
+ * `snail-mail` (SHA-6061 / GH #54): a send minted BY the Snail Mail action
+ * for a recipient who had no usable one — superseded, or never sent this
+ * agreement. It is an operator-initiated door, but not the /sends/new form:
+ * Sean's original complaint was that two doors were indistinguishable, and
+ * folding this third one into "operator" would repeat that for the sends
+ * that exist only because a letter needed a live link. Add-only: the value
+ * is new, existing rows are untouched.
+ */
+export const SEND_ORIGINS = ["operator", "api", "snail-mail"] as const;
 
 export type SendOrigin = (typeof SEND_ORIGINS)[number];
 
@@ -31,6 +41,7 @@ export function isSendOrigin(raw: unknown): raw is SendOrigin {
 export const SEND_ORIGIN_LABEL: Record<SendOrigin, string> = {
   operator: "Operator",
   api: "API",
+  "snail-mail": "Snail mail",
 };
 
 /**
