@@ -211,6 +211,11 @@ test("a whole-number hop count inside the range is accepted", () => {
     hops: MAX_TRUSTED_PROXY_HOPS,
     valid: true,
   });
+  // Literally, not against itself: the two assertions above derive their
+  // input from the constant, so they hold for any ceiling and cannot see it
+  // move. The value is worth pinning because raising it only widens the
+  // over-counting hazard (see the bypass test above) — it never buys safety.
+  assert.equal(MAX_TRUSTED_PROXY_HOPS, 16, "the ceiling bounds a typo's magnitude");
 });
 
 test("a malformed hop count falls back to trusting nothing, with a reason", () => {
