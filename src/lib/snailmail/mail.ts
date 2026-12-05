@@ -12,6 +12,14 @@
 //      reason: with act-then-record, two concurrent calls both post before
 //      one insert fails — one index, two letters, two charges. A
 //      read-then-write "is there already one?" would be that same race.
+//      The index is necessary and NOT sufficient: liveMailRound is
+//      nullable, SQLite treats NULLs as distinct, and a live row written
+//      with a NULL ordinal sits outside the index entirely. So the round
+//      is allocated BEFORE the claim row exists — on every live path,
+//      including the `unknown` path, which keeps the claim but never
+//      re-writes it — and the insert goes through `createSnailMailLetter`
+//      (./letter-db.ts), the one writer, which refuses a live row without
+//      its round in its own right.
 //   2. **A create is NEVER retried.** The Stannp client already refuses to
 //      retry `letters/create`; this file calls it exactly once per claim,
 //      and a claim whose outcome is UNKNOWN keeps its row — status
@@ -47,6 +55,7 @@ import { parseMergeVars } from "@/lib/sends/merge";
 import { appendSendEvent, sendById } from "@/lib/sends/sends";
 import { isVoidedLink } from "@/lib/sends/superseded";
 import { sendUrl } from "@/lib/sends/tokens";
+import { createSnailMailLetter } from "./letter-db";
 import { buildLetterRecipient, letterTags } from "./letterPayload";
 import { LETTER_UNKNOWN_STATUS } from "./letterStatus";
 import { SNAIL_MAIL_SKIP_LABEL } from "./preflight";
@@ -168,18 +177,14 @@ export async function mailLetterForSend(
 
   let letterId: number;
   try {
-    const row = await prisma.snailMailLetter.create({
-      data: {
-        sendId,
-        documentId: send.documentVersion.documentId,
-        stannpTemplateId: templateId,
-        status: LETTER_CLAIM_STATUS,
-        testMode: options.test,
-        liveMailRound,
-      },
-      select: { id: true },
+    letterId = await createSnailMailLetter({
+      sendId,
+      documentId: send.documentVersion.documentId,
+      stannpTemplateId: templateId,
+      status: LETTER_CLAIM_STATUS,
+      testMode: options.test,
+      liveMailRound,
     });
-    letterId = row.id;
   } catch (error) {
     if (isUniqueViolation(error)) {
       return {
