@@ -4,6 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 
 import {
   DEFAULT_TRUSTED_PROXY_HOPS,
@@ -250,4 +252,81 @@ test("a hop count that is not plain decimal digits is refused, not coerced", () 
 test("trustedProxyHops reads the env it is handed", () => {
   assert.equal(trustedProxyHops({ TRUSTED_PROXY_HOPS: "2" }), 2);
   assert.equal(trustedProxyHops({}), DEFAULT_TRUSTED_PROXY_HOPS);
+});
+
+// ── The enumeration fence (SHA-3068 round 4) ────────────────────────────────
+//
+// Rounds 2, 3 and 4 of this card were all spent on one defect repeated in a
+// different file each time: operator-facing text that called over-counting
+// safe, when over-counting is the bypassing direction (see the hop-counting
+// test above). The code was never wrong. What was wrong each round was a file
+// nobody had on the list — round 2 missed docs/RAILWAY-TEMPLATE.md, round 3
+// missed .env.example, and both times the list was written by hand and came
+// up short.
+//
+// So pin the list instead of rewriting it. The walk below is the whole repo,
+// not a set of named roots, so a mention in a file or a directory that does
+// not exist yet still has to be added here — which makes adding one a
+// decision to re-read the asymmetry claim in it, rather than an omission.
+const HOPS_MENTION_SITES = [
+  // Carries the asymmetry claim; re-read it when editing either direction.
+  ".env.example",
+  "docker-compose.yml",
+  "docs/RAILWAY-TEMPLATE.md",
+  "docs/SELF-HOSTING.md",
+  // Code and tests: the claim lives in `trustedClientIpFrom`'s preconditions.
+  "src/lib/auth/client-ip.ts",
+  "src/lib/auth/throttle.ts",
+  "src/lib/visits/visits.ts",
+  "tests/auth/client-ip.test.ts",
+];
+
+const SKIP_DIRS = new Set(["node_modules", ".next", ".git", "coverage"]);
+// package-lock.json is machine-written. `.env` and `.env.local` are the
+// operator's own untracked copies, where setting this variable is the
+// documented thing to do — scanning them would fail the suite on a correctly
+// configured box.
+const SKIP_FILES = new Set(["package-lock.json", ".env", ".env.local"]);
+const TEXT_EXTENSIONS = new Set([
+  ".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".md", ".prisma",
+  ".css", ".sql", ".sh", ".yml", ".yaml", ".example", ".txt",
+]);
+
+// Every path here is composed from this repo's own tree, never from input —
+// the same walk shape as tests/smoke.test.ts and tests/legal/debrand.test.ts.
+/* eslint-disable security/detect-non-literal-fs-filename */
+function collectTextFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    if (SKIP_DIRS.has(entry) || SKIP_FILES.has(entry)) continue;
+    const full = path.join(dir, entry);
+    if (statSync(full).isDirectory()) collectTextFiles(full, out);
+    // Extensionless files (Dockerfile, Procfile) can hold an ENV line.
+    else if (TEXT_EXTENSIONS.has(path.extname(entry)) || path.extname(entry) === "")
+      out.push(full);
+  }
+  return out;
+}
+const readText = (full: string): string => readFileSync(full, "utf8");
+/* eslint-enable security/detect-non-literal-fs-filename */
+
+test("every file naming TRUSTED_PROXY_HOPS is on the enumerated list", () => {
+  const repo = process.cwd();
+  const files = collectTextFiles(repo);
+  // A floor, so a broken walk cannot pass this by scanning nothing.
+  assert.ok(files.length > 100, `expected a real file list, walked ${files.length}`);
+
+  const mentions = files
+    .filter((file) => readText(file).includes("TRUSTED_PROXY_HOPS"))
+    .map((file) => path.relative(repo, file))
+    .sort();
+
+  assert.deepEqual(
+    mentions,
+    [...HOPS_MENTION_SITES].sort(),
+    "a file mentions TRUSTED_PROXY_HOPS without being listed in this test (or " +
+      "a listed one stopped mentioning it). If you added a site: check what it " +
+      "says about a wrong value — too LOW is blunt but safe, too HIGH is a " +
+      "bypass — then add it above. Three review rounds of this card went to a " +
+      "hand-written list that was short.",
+  );
 });
