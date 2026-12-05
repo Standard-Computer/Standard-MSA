@@ -102,12 +102,53 @@ test("NO input makes it propose a country — not even one that names a country"
     "US",
   ];
   for (const input of inputs) {
+    const { proposed } = proposeAddressSplit(input);
     assert.equal(
-      proposeAddressSplit(input).proposed.country,
+      proposed.country,
       "",
       `proposed a country for ${JSON.stringify(input)} — GH #54 forbids guessing one`,
     );
+    // The half the `country` assertion alone could not see. Keeping a country
+    // out of the `country` box is worth nothing if it lands in `city`
+    // instead: that value is what gets PRINTED as the city line on an
+    // envelope, so "France" there is the same forbidden guess wearing a
+    // different field name. Measured before the fix: "12 Rue Test, Paris,
+    // France" proposed city "France", and "…, ON K1A 0B1, Canada" proposed
+    // city "Canada".
+    for (const country of ["US", "USA", "United States", "France", "Canada"]) {
+      assert.notEqual(
+        proposed.city.toUpperCase(),
+        country.toUpperCase(),
+        `proposed ${JSON.stringify(country)} as the CITY for ${JSON.stringify(input)}`,
+      );
+    }
   }
+});
+
+test("a country after a two-token Canadian code is stripped, not read as the city", () => {
+  // The root cause, pinned. One rule says what a postal code looks like; the
+  // positional trailing-segment check and the tail peel both read it. While
+  // the positional check tested a SINGLE token it could not see "K1A 0B1", so
+  // the segment after it was never stripped and "Canada" fell through into the
+  // city — on an input the tail peel handles correctly without the country.
+  const withCountry = proposeAddressSplit("1 Probe Way, Toronto, ON K1A 0B1, Canada");
+  assert.deepEqual(withCountry.proposed, {
+    addressLine1: "1 Probe Way",
+    addressLine2: "",
+    city: "Toronto",
+    state: "ON",
+    postalCode: "K1A 0B1",
+    country: "",
+  });
+  assert.equal(withCountry.recognized, true);
+
+  // And the trailing country changes nothing about the split: the same input
+  // without it proposes the same six values.
+  assert.deepEqual(
+    withCountry,
+    proposeAddressSplit("1 Probe Way, Toronto, ON K1A 0B1"),
+    "a trailing country changed a Canadian split",
+  );
 });
 
 // ── It never guesses where a street ends (rule 2) ───────────────────────────
@@ -169,6 +210,59 @@ test("an unrecognisable address reads as unrecognised, with the text kept", () =
   assert.equal(proposed.city, "");
   assert.equal(proposed.state, "");
   assert.equal(proposed.postalCode, "");
+});
+
+test("recognized: false is a CONTRACT — the whole string in addressLine1, nothing else", () => {
+  // `recognized` is not a hint a caller may second-guess: Part B's pre-flight
+  // is built to trust it. So the flag being false has to mean exactly what
+  // AddressSplitProposal says it means, for EVERY input where it is false —
+  // and it did not. "12 Rue Test, Paris, France" reported false while
+  // proposing city "France" and second street line "Paris", which is both a
+  // guessed country and a screen that cannot say "we could not read this"
+  // because it was handed a confident-looking split anyway.
+  //
+  // Asserted as a property over the inputs rather than value-by-value: what
+  // matters is that no unrecognised input anywhere escapes the shape.
+  const unrecognized = [
+    "12 Rue Test, Paris, France",
+    "behind the blue door",
+    "Reyes Dental, Main St",
+    "100 Main St",
+    "100 Main St, Springfield",
+    "Attn Accounts\nReyes Dental\nthe industrial estate",
+    "US",
+    "",
+    "   ",
+    ",,,",
+  ];
+  for (const input of unrecognized) {
+    const { proposed, recognized } = proposeAddressSplit(input);
+    assert.equal(recognized, false, `${JSON.stringify(input)} is not an anchored address`);
+    for (const field of ["addressLine2", "city", "state", "postalCode", "country"] as const) {
+      assert.equal(
+        proposed[field],
+        "",
+        `unrecognised ${JSON.stringify(input)} still proposed ${field} ` +
+          `${JSON.stringify(proposed[field])} — recognized: false promises it blank`,
+      );
+    }
+    // The text is KEPT, whole: an operator who clicks into the proposal must
+    // find every word they typed, because the alternative is a pre-flight
+    // that quietly drops a street line from an address about to be printed.
+    for (const word of input.split(/[\s,\n]+/).filter((w) => w !== "")) {
+      assert.ok(
+        proposed.addressLine1.includes(word),
+        `${JSON.stringify(word)} was dropped from ${JSON.stringify(input)}`,
+      );
+    }
+  }
+
+  // The positive half, so the above is not satisfied by never recognising
+  // anything: a recognised input still gets a real split, with its parts in
+  // their own boxes.
+  const ok = proposeAddressSplit("100 Main St, Springfield, IL 62701");
+  assert.equal(ok.recognized, true);
+  assert.equal(ok.proposed.city, "Springfield");
 });
 
 test("an empty or whitespace-only address proposes nothing at all", () => {

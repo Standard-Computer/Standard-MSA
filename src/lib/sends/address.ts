@@ -39,9 +39,15 @@ export type AddressSplitProposal = {
   /**
    * Whether a postal code or a state was actually identified.
    *
-   * False means "this did not read as a splittable address" — the whole
-   * string is proposed as `addressLine1` and the rest is left blank, so a
-   * screen can say so rather than present a confident-looking guess.
+   * False means "this did not read as a splittable address", and it is a
+   * CONTRACT about `proposed`, not a hint: the whole string is proposed as
+   * `addressLine1` and every other part is "". A screen can therefore say so
+   * rather than present a confident-looking guess, and a caller that trusts
+   * the flag is not lied to.
+   *
+   * Nothing is lost by it, because with no state and no postal code there was
+   * nothing to anchor a split on anyway — see the unrecognized branch of
+   * proposeAddressSplit for the city it used to invent instead.
    */
   recognized: boolean;
 };
@@ -73,6 +79,31 @@ function isPostalToken(token: string): boolean {
 }
 
 /**
+ * The postal code at the END of `tokens`, and the tokens left in front of it.
+ * `postalCode` is "" when the tail does not end in one.
+ *
+ * ONE function, used by both readers of this rule below — the tail peel and
+ * the positional trailing-segment check. A second, token-at-a-time copy of
+ * the rule is what let "1 Probe Way, Toronto, ON K1A 0B1, Canada" keep its
+ * country: the copy tested a single token, so it never recognised the
+ * two-token Canadian form and never stripped the segment after it.
+ */
+function peelPostalCode(tokens: string[]): { postalCode: string; rest: string[] } {
+  // The two-token Canadian form ("K1A 0B1") first: joined it matches the
+  // one-token pattern, and peeling it as a single token would otherwise take
+  // "0B1" as the code and leave "K1A" looking like a city.
+  const low = tokens[tokens.length - 1] ?? "";
+  const high = tokens[tokens.length - 2] ?? "";
+  if (tokens.length >= 2 && CA_POSTAL.test(`${high}${low}`)) {
+    return { postalCode: `${high} ${low}`, rest: tokens.slice(0, -2) };
+  }
+  if (tokens.length >= 1 && isPostalToken(low)) {
+    return { postalCode: low, rest: tokens.slice(0, -1) };
+  }
+  return { postalCode: "", rest: [...tokens] };
+}
+
+/**
  * A free-text address read as a structured one — a SUGGESTION, never a write.
  *
  * `EMPTY_RECIPIENT_INPUT`'s fields are the shape, so the result drops
@@ -86,23 +117,14 @@ export function proposeAddressSplit(freeText: string): AddressSplitProposal {
     .split(/[\n,]+/)
     .map((segment) => segment.trim())
     .filter((segment) => segment !== "");
-  if (segments.length === 0) return { proposed: { ...EMPTY_ADDRESS }, recognized: false };
-
   const rest = [...segments];
-  const tokens = (rest.pop() ?? "").split(/\s+/).filter((token) => token !== "");
+  const tail = (rest.pop() ?? "").split(/\s+/).filter((token) => token !== "");
   const onlySegment = rest.length === 0;
-  const tailTokenCount = tokens.length;
+  const tailTokenCount = tail.length;
 
-  let postalCode = "";
-  // The two-token Canadian form ("K1A 0B1") first: joined it matches the
-  // one-token pattern, and peeling it as a single token would otherwise take
-  // "0B1" as the code and leave "K1A" looking like a city.
-  if (tokens.length >= 2 && CA_POSTAL.test(`${tokens[tokens.length - 2]}${tokens[tokens.length - 1]}`)) {
-    const low = tokens.pop() ?? "";
-    postalCode = `${tokens.pop() ?? ""} ${low}`;
-  } else if (tokens.length >= 1 && isPostalToken(tokens[tokens.length - 1])) {
-    postalCode = tokens.pop() ?? "";
-  }
+  const peeled = peelPostalCode(tail);
+  const postalCode = peeled.postalCode;
+  const tokens = peeled.rest;
 
   // A segment AFTER the one holding the postal code is not part of the
   // address shape — nothing in a postal address follows the ZIP but the
@@ -115,7 +137,7 @@ export function proposeAddressSplit(freeText: string): AddressSplitProposal {
   // recursive call is strictly shorter and its own tail cannot repeat this.
   if (postalCode === "" && rest.length >= 1) {
     const previous = rest[rest.length - 1].split(/\s+/).filter((token) => token !== "");
-    if (previous.length >= 1 && isPostalToken(previous[previous.length - 1])) {
+    if (peelPostalCode(previous).postalCode !== "") {
       return proposeAddressSplit(rest.join(", "));
     }
   }
@@ -143,6 +165,25 @@ export function proposeAddressSplit(freeText: string): AddressSplitProposal {
     STATE_ABBREVIATION.test(rest[rest.length - 1])
   ) {
     state = (rest.pop() ?? "").toUpperCase();
+  }
+
+  // THE `recognized: false` CONTRACT (see AddressSplitProposal). Nothing in
+  // this string anchored a split, so the whole of it is proposed as the street
+  // line and every other box is left for the operator. One exit for every
+  // unrecognised input, including the empty one, so the flag and the proposal
+  // cannot drift apart.
+  //
+  // This is not a formatting preference: the alternative proposes a COUNTRY AS
+  // A CITY. With no state and no postal code there is nothing positional to
+  // tell a trailing "France" from a trailing "Springfield", and rule 1 in the
+  // header forbids the country list that could — so "12 Rue Test, Paris,
+  // France" proposed city "France" with "Paris" pushed onto the second street
+  // line, while reporting `recognized: false` and a header promising the
+  // opposite. ("…, ON K1A 0B1, Canada" guessed city "Canada" the same way;
+  // that one is a real address and the shared peel above now reads it, which
+  // is why these two findings are one fix.)
+  if (state === "" && postalCode === "") {
+    return { proposed: { ...EMPTY_ADDRESS, addressLine1: segments.join(", ") }, recognized: false };
   }
 
   const leftover = tokens.join(" ");
@@ -175,6 +216,8 @@ export function proposeAddressSplit(freeText: string): AddressSplitProposal {
       // Never proposed, in any input. See rule 1 in the header.
       country: "",
     },
-    recognized: state !== "" || postalCode !== "",
+    // Unconditionally true: the guard above returned for every input where
+    // neither a state nor a postal code was identified.
+    recognized: true,
   };
 }
