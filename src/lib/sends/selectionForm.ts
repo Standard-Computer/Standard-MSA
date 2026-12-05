@@ -196,6 +196,32 @@ export const REMINDER_MODE_PARAM = "mode";
 export const REMINDER_ENABLE_LIMIT = 2000;
 
 /**
+ * Where "Snail Mail…" confirms before anything is posted (SHA-6073 / GH #54
+ * Part C).
+ *
+ * A FIFTH destination for the same form, by the same `formAction` trick as
+ * `SEND_NOW_PATH`, and for the same reason: one form means one selection, so
+ * every action in the Actions menu reads the same checkboxes through the same
+ * parser. A PAGE, not a dialog, for the three reasons at the top of
+ * src/app/sends/send-now/page.tsx — and here the first one is the whole
+ * point twice over: the pre-flight is a READ, and the step that spends money
+ * must be a server-computed screen, not a client dialog whose counts can be
+ * edited.
+ */
+export const SNAIL_MAIL_PATH = "/sends/snail-mail";
+
+/**
+ * How many sends one Snail Mail confirm screen will resolve and classify.
+ *
+ * The LETTER cap is SNAIL_MAIL_BATCH_CAP (50) in src/lib/snailmail/batch.ts,
+ * which bounds what a run may spend; this bounds what the screen will plan,
+ * because classifying a recipient is per-row database work and a selection
+ * past it is a filter that has not been narrowed. Same number and same
+ * rationale as SEND_NOW_LIMIT: sequential vendor round-trips.
+ */
+export const SNAIL_MAIL_SELECTION_LIMIT = 200;
+
+/**
  * How many addresses "Copy emails" will resolve in one go.
  *
  * A "select all that match" selection is bounded only by the filter, so the

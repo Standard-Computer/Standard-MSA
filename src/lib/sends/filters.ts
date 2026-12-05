@@ -134,8 +134,11 @@ const SENT_IN_SQL: Prisma.SendWhereInput = { events: { some: { type: "sent" } } 
  *     attempt in flight and whose actions re-check before sending — and
  *     what a bulk action over it would send is an EMAIL, which is fine
  *     either way; the double-LETTER guard is the unique index, not a chip.
+ *
+ * EXPORTED since SHA-6073: the /sends row badge renders off this same
+ * predicate, so the badge and the chip cannot disagree about a row.
  */
-const letterMailed = (send: FilterableSend): boolean =>
+export const letterMailed = (send: FilterableSend): boolean =>
   send.snailMailLetters.some((letter) => !letter.testMode && letter.stannpLetterId !== null);
 
 /** The SQL twin of `letterMailed`, shared by the three chips that read it. */
