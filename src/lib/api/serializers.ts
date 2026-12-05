@@ -26,6 +26,13 @@ export type ContactRow = {
   legalName: string | null;
   address: string | null;
   phone: string | null;
+  // SHA-5899 / GH #54: the structured address, null until captured.
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  country: string | null;
   createdAt: Date;
 };
 
@@ -38,6 +45,15 @@ export function serializeContact(row: ContactRow) {
     legalName: row.legalName,
     address: row.address,
     phone: row.phone,
+    // Emitted with the SAME names the request accepts, so a caller does not
+    // have to learn two vocabularies for one address. Pinned against
+    // ContactSchema in tests/api/openapi.test.ts.
+    addressLine1: row.addressLine1,
+    addressLine2: row.addressLine2,
+    city: row.city,
+    state: row.state,
+    postalCode: row.postalCode,
+    country: row.country,
     createdAt: row.createdAt.toISOString(),
   };
 }

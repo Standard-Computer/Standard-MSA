@@ -1,7 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { enqueueSendEventWebhooks } from "@/lib/api/webhooks";
 import { prisma } from "@/lib/db";
-import { normalizeRecipientInput, type RecipientInput, type RecipientInputLike } from "./fields";
+import {
+  EMPTY_RECIPIENT_INPUT,
+  normalizeRecipientInput,
+  type RecipientInput,
+  type RecipientInputLike,
+} from "./fields";
 import { SEND_LIST_ORDER } from "./filters";
 import { advanceStatus, type SendEventType } from "./lifecycle";
 import { recipientMergeVars } from "./merge";
@@ -92,17 +97,28 @@ export async function appendSendEvent(
   await enqueueSendEventWebhooks(sendId, input.type, db);
 }
 
-/** RecipientInput -> column values ("" becomes NULL, which is what empty means). */
+/**
+ * RecipientInput -> column values ("" becomes NULL, which is what empty means).
+ *
+ * Derived from EMPTY_RECIPIENT_INPUT's keys rather than hand-listed, because
+ * the hand-listed version is how SHA-5899's six structured address columns
+ * would have been accepted by the API, validated, and then silently dropped
+ * on the way to the database. `email` is lifted out: it is the one required
+ * column and must never be nulled.
+ */
 function toRecipientRow(input: RecipientInput) {
-  return {
-    email: input.email,
-    fullName: input.fullName || null,
-    companyName: input.companyName || null,
-    legalName: input.legalName || null,
-    address: input.address || null,
-    phone: input.phone || null,
-  };
+  const row: Record<string, string | null> = { email: input.email };
+  for (const field of Object.keys(EMPTY_RECIPIENT_INPUT) as (keyof RecipientInput)[]) {
+    if (field === "email") continue;
+    row[field] = input[field] || null;
+  }
+  return row as { email: string } & Record<Exclude<keyof RecipientInput, "email">, string | null>;
 }
+
+/** Whatever a Recipient row holds — every optional column, possibly null. */
+type ExistingRecipient = Partial<
+  Record<Exclude<keyof RecipientInput, "email">, string | null>
+>;
 
 /**
  * Non-destructive merge of a new submission over what we already hold. A
@@ -110,19 +126,21 @@ function toRecipientRow(input: RecipientInput) {
  * captured fewer does NOT blank what the first one learned, because an
  * operator who leaves a field empty is declining to retype it, not asserting
  * that we should forget it.
+ *
+ * Key-driven for the same reason `toRecipientRow` is: a field missing from a
+ * hand-written list here would be dropped on every repeat send to a contact,
+ * which is the half an "it saved the first time" test does not see.
  */
 function mergeRecipient(
   input: RecipientInput,
-  existing: { fullName: string | null; companyName: string | null; legalName: string | null; address: string | null; phone: string | null } | null,
+  existing: ExistingRecipient | null,
 ): RecipientInput {
-  return {
-    email: input.email,
-    fullName: input.fullName || existing?.fullName || "",
-    companyName: input.companyName || existing?.companyName || "",
-    legalName: input.legalName || existing?.legalName || "",
-    address: input.address || existing?.address || "",
-    phone: input.phone || existing?.phone || "",
-  };
+  const merged = { ...EMPTY_RECIPIENT_INPUT, email: input.email };
+  for (const field of Object.keys(EMPTY_RECIPIENT_INPUT) as (keyof RecipientInput)[]) {
+    if (field === "email") continue;
+    merged[field] = input[field] || existing?.[field] || "";
+  }
+  return merged;
 }
 
 /**
@@ -130,8 +148,19 @@ function mergeRecipient(
  * merge above. The one write path for Recipient — the send flow and the
  * API's POST /contacts (SHA-2960) both come through here, so they cannot
  * disagree about what a repeat email does.
+ *
+ * NORMALIZES what it is given (SHA-5899), rather than trusting the caller to
+ * have done it. `createSend` always had; `POST /api/v1/contacts` never did,
+ * and handed its request body through untouched — so that door stored
+ * untrimmed values, and would have stored a `country` of "us" against a
+ * published contract that says the column holds an upper-cased code. One
+ * write path is only one set of rules if the rules are applied here.
+ *
+ * `normalizeRecipientInput` is idempotent, so the already-normalizing caller
+ * is unaffected.
  */
-export async function upsertRecipient(input: RecipientInput, db: Db = prisma) {
+export async function upsertRecipient(raw: RecipientInputLike, db: Db = prisma) {
+  const input = normalizeRecipientInput(raw);
   const existing = await db.recipient.findFirst({
     where: { email: input.email },
     orderBy: { id: "asc" },

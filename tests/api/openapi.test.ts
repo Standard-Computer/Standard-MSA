@@ -10,9 +10,17 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { buildOpenApiDocument } from "../../src/lib/api/openapi";
-import { DocumentCreateSchema, IDEMPOTENCY_KEY_MAX_LENGTH } from "../../src/lib/api/schemas";
+import {
+  ContactCreateSchema,
+  DocumentCreateSchema,
+  IDEMPOTENCY_KEY_MAX_LENGTH,
+} from "../../src/lib/api/schemas";
 import { DOCUMENT_KIND_MAX_LENGTH, resolveDocumentKind } from "../../src/lib/legal/authoringRules";
-import { serializeDocument, serializeSend } from "../../src/lib/api/serializers";
+import {
+  serializeContact,
+  serializeDocument,
+  serializeSend,
+} from "../../src/lib/api/serializers";
 import { SEND_FILTERS, SEND_FILTER_PARAM_SPECS } from "../../src/lib/sends/filters";
 import { BULK_SKIP_CODE_NAME } from "../../src/lib/sends/selection";
 import { BULK_SKIP_CODES } from "../../src/lib/sends/selectionForm";
@@ -191,6 +199,69 @@ test("the Document schema describes exactly what serializeDocument emits", () =>
   assert.deepEqual(Object.keys(withVersions).filter((k) => !(k in emitted)), ["versions"]);
 });
 
+/**
+ * A Recipient row with every column null but the two that cannot be
+ * (SHA-5899). Shared by the Contact and Send pins below so one fixture
+ * answers for both, and so a column added to `ContactRow` lands in one place.
+ */
+const CONTACT_ROW = {
+  id: 2,
+  email: "someone@example.test",
+  fullName: null,
+  companyName: null,
+  legalName: null,
+  address: null,
+  phone: null,
+  addressLine1: null,
+  addressLine2: null,
+  city: null,
+  state: null,
+  postalCode: null,
+  country: null,
+  createdAt: new Date(0),
+};
+
+test("the Contact schema describes exactly what serializeContact emits", () => {
+  // SHA-5899 / GH #54. The structured address is ACCEPTED by POST /contacts
+  // and POST /sends and RETURNED here, and the two halves are hand-kept in
+  // different files (schemas.ts and serializers.ts) — so they are pinned to
+  // each other in both directions, the same way Document and Send are below.
+  // An emitted-but-undescribed field is an undocumented contract, and a
+  // described-but-unemitted one is a promise the install does not keep.
+  const emitted = serializeContact(CONTACT_ROW);
+  const described = doc.components.schemas.Contact as { properties: Record<string, unknown> };
+  assert.deepEqual(Object.keys(emitted).sort(), Object.keys(described.properties).sort());
+
+  // And the six are really there, by name: the deepEqual above would also
+  // pass if BOTH sides had quietly dropped them.
+  for (const field of ["addressLine1", "addressLine2", "city", "state", "postalCode", "country"]) {
+    assert.ok(field in emitted, `serializeContact does not emit ${field}`);
+    assert.ok(field in described.properties, `the Contact schema does not describe ${field}`);
+  }
+
+  // Null survives as null rather than becoming "": "not captured" is a real
+  // answer for an address the operator never gave us, and the schema says so.
+  assert.equal(emitted.city, null);
+  assert.equal(serializeContact({ ...CONTACT_ROW, city: "Lincoln" }).city, "Lincoln");
+
+  // The REQUEST side accepts the same names, so a caller does not have to
+  // learn two vocabularies for one address.
+  const request = doc.components.schemas.ContactCreate as {
+    properties: Record<string, unknown>;
+  };
+  for (const field of ["addressLine1", "addressLine2", "city", "state", "postalCode", "country"]) {
+    assert.ok(field in request.properties, `ContactCreate does not accept ${field}`);
+  }
+
+  // Add-only, asserted at the schema: email alone is still a valid create.
+  assert.equal(ContactCreateSchema.safeParse({ email: "a@b.co" }).success, true);
+
+  // And `country` is documented as never defaulted — the claim GH #54 makes
+  // about not inventing a country to print on an envelope.
+  const country = request.properties.country as { description?: string };
+  assert.match(country.description ?? "", /NEVER defaulted/);
+});
+
 test("the Send schema describes exactly what serializeSend emits", () => {
   // SHA-5875 / GH #45. `superseded` was added to the serializer so an
   // integration can see that a send's link has been voided without inferring
@@ -205,16 +276,7 @@ test("the Send schema describes exactly what serializeSend emits", () => {
     createdAt: new Date(0),
     sentAt: null,
     acceptedAt: null,
-    recipient: {
-      id: 2,
-      email: "someone@example.test",
-      fullName: null,
-      companyName: null,
-      legalName: null,
-      address: null,
-      phone: null,
-      createdAt: new Date(0),
-    },
+    recipient: CONTACT_ROW,
     documentVersion: {
       version: 1,
       document: { slug: "msa", title: "Master Service Agreement", retiredAt: null },

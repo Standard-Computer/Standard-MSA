@@ -8,7 +8,11 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getEmailConfig } from "@/lib/email/config";
 import { supersededLinkRefusal } from "@/lib/sends/evidence";
-import { validateRecipientInput, type RecipientInput } from "@/lib/sends/fields";
+import {
+  EMPTY_RECIPIENT_INPUT,
+  validateRecipientInput,
+  type RecipientInput,
+} from "@/lib/sends/fields";
 import { dispatchSend } from "@/lib/sends/msaEmail";
 import {
   applyReminderToggle,
@@ -42,19 +46,22 @@ function finish(path: string, ok: boolean, message: string): never {
   redirect(`${path}?ok=${ok ? "1" : "0"}&msg=${encodeURIComponent(message)}`);
 }
 
+/**
+ * The posted recipient fields.
+ *
+ * Read from EMPTY_RECIPIENT_INPUT's keys rather than listed by hand, because
+ * the form's input `name` attributes ARE those keys (see SendForm) — so a
+ * field added to the type and rendered by the form cannot be silently
+ * dropped here, which is what a hand-written list would have done to
+ * SHA-5899's six structured address inputs.
+ */
 function recipientFrom(formData: FormData): Partial<RecipientInput> {
-  const text = (name: string) => {
-    const value = formData.get(name);
-    return typeof value === "string" ? value : "";
-  };
-  return {
-    email: text("email"),
-    fullName: text("fullName"),
-    companyName: text("companyName"),
-    legalName: text("legalName"),
-    address: text("address"),
-    phone: text("phone"),
-  };
+  const out: Partial<RecipientInput> = {};
+  for (const field of Object.keys(EMPTY_RECIPIENT_INPUT) as (keyof RecipientInput)[]) {
+    const value = formData.get(field);
+    out[field] = typeof value === "string" ? value : "";
+  }
+  return out;
 }
 
 /**

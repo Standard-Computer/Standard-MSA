@@ -14,7 +14,8 @@
  * asserted in tests/sends/lifecycle.test.ts).
  *
  * `reminder_sent` (SHA-5898 / GH #52) is the first member with NO status
- * effect, and `reminder_stopped` (Part B) the second — see EVENT_STATUS
+ * effect, `reminder_stopped` (Part B) the second, and `letter_created` /
+ * `letter_status` (SHA-5899 / GH #54) the third and fourth — see EVENT_STATUS
  * below.
  */
 export const SEND_EVENT_TYPES = [
@@ -29,6 +30,8 @@ export const SEND_EVENT_TYPES = [
   "bounced",
   "reminder_sent",
   "reminder_stopped",
+  "letter_created",
+  "letter_status",
 ] as const;
 
 export type SendEventType = (typeof SEND_EVENT_TYPES)[number];
@@ -125,6 +128,25 @@ const STATUS_RANK: Record<SendStatus, number> = {
  * "I will not sign this", and a terminal status recorded on an agreement
  * somebody is still thinking about would be unrecoverable, because status
  * only moves forward.
+ *
+ * `letter_created` and `letter_status` (SHA-5899 / GH #54) map to NULL, and
+ * `letter_created` is the one worth being careful about: the tempting rung is
+ * `sent`, and it is wrong for the same reason `reminder_sent` is. This column
+ * tracks how far the AGREEMENT got, and a posted letter is a second channel
+ * WE pushed the same agreement down — the recipient has not received it, read
+ * it or signed it, and the status it already holds (`sent` from the email, or
+ * `accepted`) is the truer answer. Mapping it to `sent` would also make a
+ * letter about a send whose email bounced read as freshly sent, hiding the
+ * bounce behind our own action.
+ *
+ * `letter_status` carries Stannp's own progress strings (dispatched,
+ * delivered…) and NONE of them is the send's status either. The nearest
+ * collision is the worst one: Stannp's "delivered" means an envelope reached
+ * an address, and `delivered` in this column means the agreement's EMAIL was
+ * accepted by the recipient's mail server. Folding the first into the second
+ * would put postal progress into the funnel's email rung, where the two can
+ * never be told apart again. GH #54 keeps the letter's own progress in
+ * `SnailMailLetter.status`, which is the column that means it.
  */
 const EVENT_STATUS: Record<SendEventType, SendStatus | null> = {
   created: "created",
@@ -138,6 +160,8 @@ const EVENT_STATUS: Record<SendEventType, SendStatus | null> = {
   bounced: "bounced",
   reminder_sent: null,
   reminder_stopped: null,
+  letter_created: null,
+  letter_status: null,
 };
 
 /** The status this event implies, or null when it implies no change. */

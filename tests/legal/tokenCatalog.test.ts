@@ -130,21 +130,48 @@ test("the recipient-fillable names are the ones recipientMergeVars really produc
       legalName: "Other Co Inc",
       address: "9 Other Road",
       phone: "+1 555 0000",
+      // SHA-5899 / GH #54: different fakes from the catalog's own probe, for
+      // the reason this test exists — a probe that only happened to work for
+      // one recipient shape has to show up here.
+      addressLine1: "9 Other Road",
+      addressLine2: "",
+      city: "Othertown",
+      state: "OT",
+      postalCode: "99999",
+      country: "XX",
     }),
   );
   assert.deepEqual(derivedTokenNames().recipient.sort(), produced.sort());
 });
 
 test("not-captured-yet is computed from the sources, and is exactly GH #48's set", () => {
+  // SHA-5899 / GH #54 Part A removed three names from this list by CAPTURING
+  // them: `client_city`, `client_state` and `client_zip` now come off the
+  // recipient's structured address. That is the flip the comment below
+  // promised would need no catalog edit, and the proof it happened is that
+  // these three are gone from here rather than still listed as unfillable.
   assert.deepEqual(notCapturedTokenNames().sort(), [
-    "client_city",
     "client_dba",
-    "client_state",
-    "client_zip",
     "quote_number",
     "signer_email",
     "signer_title",
   ]);
+  // Stated the other way so the deletion above cannot be read as a trim: the
+  // three are fillable now, and a regression that stopped filling them would
+  // put them back in the computed list and red this.
+  for (const name of ["client_city", "client_state", "client_zip"]) {
+    assert.equal(
+      notCapturedTokenNames().includes(name),
+      false,
+      `${name} is captured since SHA-5899 and must not read as "not captured yet"`,
+    );
+    assert.equal(tokenEntry(name)?.status, "available");
+    assert.doesNotMatch(
+      tokenEntry(name)?.source ?? "",
+      /not captured/,
+      `${name}'s authored source prose still says it is not captured`,
+    );
+  }
 
   // And it is COMPUTED: each one is a token the public surface has wording
   // for that no MSP resolver, no recipient merge and no acceptance merge can

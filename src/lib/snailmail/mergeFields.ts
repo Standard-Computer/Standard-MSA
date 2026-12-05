@@ -14,10 +14,17 @@
 //   * `accepted_date`/`effective_date` src/lib/sends/merge.ts, acceptanceMergeVars()
 //   * `msp_*` / `document_*`           src/lib/legal/variables.ts, the public resolver
 //
-// tests/snailmail/mergeFields.test.ts holds every `client_*` and date name
-// here against what recipientMergeVars()/acceptanceMergeVars() really emit, so
-// a rename in the resolver fails there rather than printing a blank letter.
+// tests/snailmail/pure.test.ts holds every `client_*` and date name here
+// against what recipientMergeVars()/acceptanceMergeVars() really emit, so a
+// rename in the resolver fails there rather than printing a blank letter.
 // When #48 lands it can source FROM this constant rather than the reverse.
+//
+// (That line used to name a `tests/snailmail/mergeFields.test.ts` which has
+// never existed — finding 1 on PR #61's review. Corrected here rather than
+// left for a second reviewer to re-report, because these headers are how this
+// repo is navigated. The gate is real and bites: SHA-5899 adding client_city /
+// client_state / client_zip to the resolver without listing them here reds
+// that file, which is how the three below arrived in the same commit.)
 //
 // PURE: no database, no React, no server-only import, so #54, the screen and
 // the test all read the same module.
@@ -51,9 +58,12 @@ export interface SnailMailMergeField {
  *
  * Named exactly as Stannp's `recipient[...]` parameters, because these are the
  * ones Stannp itself consumes for delivery rather than custom merge data.
- * `Recipient.address` on this install is one free-text column (no structured
- * address — GH #53 notes this, and capturing one is #54's problem), so what
- * fills these is #54's business; this list is what a template may reference.
+ *
+ * SHA-5899 / GH #54 Part A added the structured columns these are filled
+ * from — `Recipient.addressLine1`/`city`/`state`/`postalCode`/`country`,
+ * beside the still-untouched free-text `address`. The list here is unchanged
+ * by that and stays what a TEMPLATE may reference; which column feeds which
+ * parameter is the posting code's business, in Part B.
  */
 const ADDRESS_FIELDS: readonly SnailMailMergeField[] = [
   { name: "title", description: "Mr / Ms / Dr, when captured.", kind: "address", alwaysPresent: false },
@@ -80,9 +90,16 @@ const MERGE_FIELDS: readonly SnailMailMergeField[] = [
   { name: "client_name", description: "Who the agreement is with, as a human would say it.", kind: "merge", alwaysPresent: true },
   { name: "client_legal_name", description: "The client's legal entity name.", kind: "merge", alwaysPresent: false },
   { name: "client_company", description: "The client's company name.", kind: "merge", alwaysPresent: false },
-  { name: "client_address", description: "The client's address as captured on the send (free text).", kind: "merge", alwaysPresent: false },
+  { name: "client_address", description: "The client's address on one line — the free-text address when the send captured one, else the structured parts composed, which needs at least a street line and a city.", kind: "merge", alwaysPresent: false },
   { name: "client_email", description: "The client's email address.", kind: "merge", alwaysPresent: false },
   { name: "client_phone", description: "The client's phone number.", kind: "merge", alwaysPresent: false },
+  // SHA-5899 / GH #54. Filled from the structured address columns, never
+  // parsed out of the free-text one — so they are present on a send that
+  // captured a structured address and absent on one that did not. A template
+  // must read as complete without them (the `alwaysPresent: false` contract).
+  { name: "client_city", description: "The city in the client's structured address.", kind: "merge", alwaysPresent: false },
+  { name: "client_state", description: "The state or province in the client's structured address.", kind: "merge", alwaysPresent: false },
+  { name: "client_zip", description: "The ZIP / postal code in the client's structured address.", kind: "merge", alwaysPresent: false },
   { name: "signer_name", description: "The person signing. A company name is never substituted here.", kind: "merge", alwaysPresent: false },
   { name: "msp_name", description: "Your trading name, from Onboarding.", kind: "merge", alwaysPresent: true },
   { name: "msp_legal_name", description: "Your legal entity name, from Onboarding.", kind: "merge", alwaysPresent: false },

@@ -25,6 +25,42 @@ function firstFilled(...candidates: string[]): string | undefined {
 }
 
 /**
+ * The structured address parts written as one line, or `undefined` unless the
+ * parts amount to an address (SHA-5899 / GH #54).
+ *
+ * Only ever a FALLBACK for `client_address` — see the note there, and note
+ * what that token renders into: a contract's notices clause. So a STREET LINE
+ * AND A CITY are the floor, and anything less composes nothing at all.
+ *
+ * Composing from whatever single fragment happened to be captured is worse
+ * than omitting the token, which is the mistake this guard exists to stop: a
+ * lone `country` of "US" froze `client_address: "US"`, and the clause then
+ * read "Notices shall be sent to the Client at US." A lone city froze
+ * "Lincoln", a lone ZIP "68502", a lone second line "Suite 4" — each one a
+ * confident-looking sentence naming a place no notice can be delivered to.
+ * Omitted, the same clause renders `client_address`'s generic default, "the
+ * Client's address of record": true, complete, and not a wrong address in a
+ * signed agreement.
+ *
+ * Above that floor every remaining part stays optional and the order is how a
+ * US envelope reads, so a recipient holding a street and a city composes
+ * "100 Main St, Springfield" rather than a line of stray punctuation.
+ */
+function composedAddress(recipient: RecipientInput): string | undefined {
+  const addressLine1 = recipient.addressLine1.trim();
+  const city = recipient.city.trim();
+  if (addressLine1 === "" || city === "") return undefined;
+  const street = [addressLine1, recipient.addressLine2.trim()].filter((part) => part !== "");
+  const stateAndZip = [recipient.state.trim(), recipient.postalCode.trim()]
+    .filter((part) => part !== "")
+    .join(" ");
+  const locality = [city, stateAndZip].filter((part) => part !== "").join(", ");
+  return [...street, locality, recipient.country.trim()]
+    .filter((part) => part !== "")
+    .join(", ");
+}
+
+/**
  * Recipient-sourced tokens. The fallback chains are what a human would do
  * reading the form back: a send that captured only a company name still
  * names that company as the Client, rather than falling through to "the
@@ -35,9 +71,28 @@ export function recipientMergeVars(recipient: RecipientInput): MergeVars {
     client_name: firstFilled(recipient.fullName, recipient.companyName, recipient.legalName),
     client_legal_name: firstFilled(recipient.legalName, recipient.companyName, recipient.fullName),
     client_company: firstFilled(recipient.companyName, recipient.legalName),
-    client_address: firstFilled(recipient.address),
+    // FREE TEXT WINS (SHA-5899 / GH #54). The structured parts only fill this
+    // when the free-text column is empty, and the free-text value is never
+    // rewritten, reformatted or overwritten from them: it is what an operator
+    // typed for the notices clause of a contract, and a composed line that
+    // reordered or re-punctuated it would be this app editing an agreement's
+    // terms. The composition is the fallback for an install that captured the
+    // structured address first — a letter recipient, say — so the notices
+    // clause still names a real address instead of generic prose — but only
+    // from a street line plus a city upward. Below that floor the token stays
+    // omitted and the generic wording is the correct answer; see
+    // composedAddress for the clause a lone fragment used to produce.
+    client_address: firstFilled(recipient.address) ?? composedAddress(recipient),
     client_email: firstFilled(recipient.email),
     client_phone: firstFilled(recipient.phone),
+    // The three tokens GH #48's catalog had to mark "not captured yet",
+    // because a one-field free-text address cannot answer them. Filled from
+    // the structured parts ONLY — never parsed back out of the free-text
+    // column, which is a guess this app does not make on a contract. The
+    // split helper in ./address.ts PROPOSES one for an operator to confirm.
+    client_city: firstFilled(recipient.city),
+    client_state: firstFilled(recipient.state),
+    client_zip: firstFilled(recipient.postalCode),
     // The signatory is a PERSON. A company name is not a signatory, so this
     // does not fall back to one — unsigned, it stays generic prose.
     signer_name: firstFilled(recipient.fullName),

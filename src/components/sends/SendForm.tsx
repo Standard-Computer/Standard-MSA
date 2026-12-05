@@ -13,8 +13,10 @@
 import { useMemo, useState } from "react";
 
 import {
+  EMPTY_RECIPIENT_INPUT,
   OPTIONAL_RECIPIENT_FIELDS,
   RECIPIENT_FIELD_LABELS,
+  STRUCTURED_ADDRESS_FIELDS,
   validateRecipientInput,
   type RecipientInput,
 } from "@/lib/sends/fields";
@@ -36,6 +38,12 @@ const PLACEHOLDER: Partial<Record<keyof RecipientInput, string>> = {
   legalName: "Reyes Dental Group LLC",
   address: "100 Main St, Springfield, IL 62701",
   phone: "+1 555 010 0100",
+  addressLine1: "100 Main St",
+  addressLine2: "Suite 4",
+  city: "Springfield",
+  state: "IL",
+  postalCode: "62701",
+  country: "US",
 };
 
 const INPUT_CLASS = "mt-1 block w-full rounded border border-slate-300 p-2";
@@ -47,15 +55,11 @@ export function SendForm({
   documents: SendFormDocument[];
   action: (formData: FormData) => void;
 }) {
-  const [values, setValues] = useState<RecipientInput>({
-    email: "",
-    fullName: "",
-    companyName: "",
-    legalName: "",
-    address: "",
-    phone: "",
-  });
+  // EMPTY_RECIPIENT_INPUT rather than a literal: the literal is where a field
+  // added to the type goes missing from the form's state (SHA-5899).
+  const [values, setValues] = useState<RecipientInput>({ ...EMPTY_RECIPIENT_INPUT });
   const [showOptional, setShowOptional] = useState(false);
+  const [showAddress, setShowAddress] = useState(false);
   const [touchedEmail, setTouchedEmail] = useState(false);
 
   const validation = useMemo(() => validateRecipientInput(values), [values]);
@@ -133,6 +137,44 @@ export function SendForm({
           className="rounded border border-slate-300 px-3 py-1.5 text-slate-700"
         >
           Add contact and company details ({OPTIONAL_RECIPIENT_FIELDS.length} optional fields)
+        </button>
+      )}
+
+      {/* The structured address (SHA-5899 / GH #54): its own group, kept
+          separate from the optional details above because it is ONE fact —
+          where to post a letter — written in the parts an envelope needs.
+          Folding it into that count would tell an operator who typed a
+          complete free-text address that we are missing six things. */}
+      {showAddress ? (
+        <fieldset className="rounded border border-slate-200 p-3">
+          <legend className="px-1 text-slate-500">
+            Postal address, in parts — only needed to print and mail this agreement
+          </legend>
+          <p className="text-slate-500">
+            Optional, and separate from the Address box above: that one is what the agreement
+            prints. These are the lines a print vendor needs to address an envelope.
+          </p>
+          {STRUCTURED_ADDRESS_FIELDS.map((field) => (
+            <label key={field} className="mt-2 block">
+              {RECIPIENT_FIELD_LABELS[field]}
+              <input
+                name={field}
+                type="text"
+                value={values[field]}
+                onChange={(e) => set(field)(e.target.value)}
+                placeholder={PLACEHOLDER[field]}
+                className={INPUT_CLASS}
+              />
+            </label>
+          ))}
+        </fieldset>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShowAddress(true)}
+          className="rounded border border-slate-300 px-3 py-1.5 text-slate-700"
+        >
+          Add a postal address for letters ({STRUCTURED_ADDRESS_FIELDS.length} fields)
         </button>
       )}
 
