@@ -97,6 +97,27 @@ test("a successful sign-in forgets the failures before it", () => {
   assert.equal(noteFailedLogin("10.0.0.1", NOW), 0, "count restarted from zero");
 });
 
+test("the operator-facing limits hold the values the docs promise", () => {
+  // Every other assertion in this file derives its loop bound from these
+  // constants, so the suite asks the subject what to expect and any value
+  // passes — mutating MAX_GLOBAL_FAILURES from 50 to 5000 survived all of
+  // them. These numbers are operator-facing: docs/SELF-HOSTING.md § "Login
+  // throttle" promises "5 times inside 15 minutes" and a floor of "50
+  // failures in 15 minutes", so drift here silently falsifies the docs.
+  assert.equal(MAX_FAILURES, 5, "docs promise 5 per-client failures");
+  assert.equal(MAX_GLOBAL_FAILURES, 50, "docs promise a floor of 50");
+  assert.equal(
+    MAX_GLOBAL_FAILURES,
+    MAX_FAILURES * 10,
+    "the floor's stated rationale is ten times the per-client limit",
+  );
+  assert.equal(LOCKOUT_MS, 15 * 60 * 1000, "docs promise a 15-minute wait");
+  assert.equal(FAILURE_WINDOW_MS, 15 * 60 * 1000, "docs promise a 15-minute window");
+  // Floor tests below spread failures as `192.0.2.${i % 256}`, which only
+  // yields distinct addresses while the floor stays under 256.
+  assert.ok(MAX_GLOBAL_FAILURES <= 256, "the floor tests' address generator stays injective");
+});
+
 test("attempts with no attributable IP are counted against the global floor", () => {
   // SHA-3068: `null` means no trusted proxy named this caller, so it shares
   // the floor rather than a per-client bucket. The floor is LOOSER than
@@ -195,6 +216,26 @@ test("a flood of fresh clients cannot evict a real operator's lockout", () => {
     throttleRemainingMs("10.0.0.1", NOW),
     LOCKOUT_MS,
     "the tracked lockout survived the flood",
+  );
+});
+
+test("a saturated map refuses to track a new client rather than evicting one", () => {
+  // The other half of the MAX_TRACKED_CLIENTS guard. The test above pins that
+  // a real lockout SURVIVES a flood; this one pins that the guard exists at
+  // all, which that test cannot see — a Map never evicts, so deleting the
+  // `attempts.size >= MAX_TRACKED_CLIENTS` check leaves it green.
+  for (let i = 0; i < MAX_TRACKED_CLIENTS; i++) noteFailedLogin(`10.1.${i >> 8}.${i & 255}`, NOW);
+  // A fresh address would normally earn a lockout on its MAX_FAILURES-th
+  // failure. Saturated, it is not tracked and so earns nothing: the throttle
+  // fails OPEN per-IP here, and the global floor is what still counts.
+  let earned = -1;
+  for (let i = 0; i < MAX_FAILURES; i++) earned = noteFailedLogin("203.0.113.99", NOW);
+  assert.equal(earned, 0, "a new client past the cap is not tracked");
+  assert.equal(throttleRemainingMs("203.0.113.99", NOW), 0, "and holds no state of its own");
+  assert.equal(
+    throttleRemainingMs(null, NOW),
+    LOCKOUT_MS,
+    "the floor counted the flood, so saturation is not a free oracle",
   );
 });
 

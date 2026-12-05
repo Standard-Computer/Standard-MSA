@@ -167,6 +167,15 @@ would be wrong for them in the direction that matters. Confirm the number
 against your own chain before relying on it; too high only costs
 attribution, never safety.
 
+`1` is safe to set on Railway for a reason worth naming: the Railway edge is
+the **only** ingress — the service is not otherwise addressable, so there is
+no path that reaches the app without traversing that hop. That is exactly the
+precondition any non-zero value depends on, and it is the part a self-hoster
+has to arrange by hand (docs/SELF-HOSTING.md § "Login throttle"). If you put
+something of your own in front of Railway, the number goes up by one and the
+precondition still holds; if you ever expose the service by another route,
+it does not.
+
 `DISABLE_INTERNAL_SCHEDULER` is deliberately **not** in the template: unset is
 the correct value for a one-click deploy, and setting it would switch off the
 only thing running the queue sweeps (§2.2).

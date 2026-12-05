@@ -144,9 +144,23 @@ TRUSTED_PROXY_HOPS=0    # the default — reached directly, believe nothing
 Count the proxies that terminate the connection, not DNS records or
 load-balancer members within the same hop.
 
-**Why it is worth getting right.** A wrong value is never *bypassable* — the
-app refuses to read a hop it cannot prove a trusted proxy wrote. It is
-*blunt*. An attempt that cannot be attributed to a trusted hop is counted
+**The precondition the whole control rests on.** Once `TRUSTED_PROXY_HOPS` is
+above `0`, **the app must not be reachable except through those proxies.** A
+caller that connects to the app directly writes the entire header itself, so
+it can send exactly `TRUSTED_PROXY_HOPS` entries and the app will believe the
+one it picks — which hands back the rotate-the-header bypass this setting
+exists to close. Raising the number is not a workaround: the caller simply
+pads the header out to match. So bind the app to localhost or a private
+network and let only your proxy reach it. The `docker-compose.yml` in this
+repo publishes `3000:3000` on every host interface, which is fine at the
+default `0` and **not** fine once you set `1` — switch the mapping to
+`"127.0.0.1:3000:3000"` when you put a proxy in front. If port 3000 stays
+publicly reachable, leave `TRUSTED_PROXY_HOPS=0`: blunt and shared beats
+bypassable.
+
+**Why the number is still worth getting right.** A wrong *value* is not
+bypassable — whatever you set, a caller arriving through your proxy cannot
+move the entry the app reads. It is *blunt*. An attempt that cannot be attributed to a trusted hop is counted
 against one **shared global floor** (50 failures in 15 minutes) instead of
 against the caller, and a shared counter is a lockout any visitor can trip:
 with `TRUSTED_PROXY_HOPS=0` an attacker can burn the floor and keep you out

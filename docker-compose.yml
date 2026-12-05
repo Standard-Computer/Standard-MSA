@@ -28,10 +28,19 @@ services:
       # failures go to one shared global floor. Put a Caddy/nginx/Traefik in
       # front and set this to 1 (or the real number if chained), which is what
       # moves guessers onto per-caller buckets instead of yours.
+      #
+      # IF YOU SET THIS ABOVE 0, also narrow the `ports` mapping below to
+      # "127.0.0.1:3000:3000". Any value above 0 is only as good as the app
+      # being unreachable except through the proxy: a caller that hits
+      # published port 3000 directly writes the whole header and can send
+      # exactly this many entries to be believed. Raising the number does not
+      # help — the caller pads. See docs/SELF-HOSTING.md § "Login throttle".
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
     volumes:
       - msa-data:/app/data
     ports:
+      # Narrow to "127.0.0.1:3000:3000" if you set TRUSTED_PROXY_HOPS above 0
+      # (see the note on that variable above).
       - "3000:3000"
     # The same path a platform healthcheck uses (docs/RAILWAY-TEMPLATE.md):
     # the one route that answers 200 in every state, since `/` redirects on

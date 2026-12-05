@@ -124,6 +124,16 @@ function prune(nowMs: number): void {
  * cannot be told apart from any other unattributable caller. The floor does
  * NOT gate a trusted address: a burst of unattributable guesses must not be
  * able to lock out an operator whose own proxy names them.
+ *
+ * Deliberate consequence, so a future reader does not file it as a bug: for a
+ * trusted address the floor is WRITE-ONLY. `noteFailedLogin` keeps counting
+ * every attributable failure into it (see there for why) and this function
+ * never reads it for such a caller, so an attacker spread across many real
+ * trusted addresses is not floor-limited. Gating them instead would turn
+ * MAX_GLOBAL_FAILURES into a 50-failure denial of service against the only
+ * login form on the box, and would lock out the operator their own proxy
+ * names — the worse failure for a self-host. The >=12-character password
+ * minimum (./config.ts) is the mitigation for the distributed case.
  */
 export function throttleRemainingMs(ip: string | null, nowMs: number = Date.now()): number {
   if (ip === null) return lockoutRemainingMs(globalFloor, nowMs);

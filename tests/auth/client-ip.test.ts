@@ -68,14 +68,41 @@ test("two trusted proxies: the client is the second hop from the right", () => {
 });
 
 test("a header with fewer hops than configured is not trusted at all", () => {
-  // Two trusted hops configured but only one recorded: this request did not
-  // traverse them, so believing the single element would mean reading what
-  // the caller supplied. The throttle's global floor takes it instead.
+  // Two trusted hops configured but only one recorded, so the index would
+  // land on an entry no proxy of ours wrote. Catches a misconfigured hop
+  // count and a careless direct caller; the throttle's global floor takes it.
+  // It does NOT catch a deliberate bypass — see the test below.
   assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50" }), 2), null);
   assert.equal(
     trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50, 172.16.0.2" }), 3),
     null,
   );
+});
+
+test("a direct caller sending exactly `hops` entries IS believed — the precondition", () => {
+  // Pinning the limit of this helper honestly, because three places in
+  // SHA-3068 originally claimed the short-header check above covered proxy
+  // bypass and it does not: the bypassing caller just sends `hops` entries.
+  // Non-zero TRUSTED_PROXY_HOPS is therefore only sound when the app is
+  // unreachable except through those proxies (docs/SELF-HOSTING.md).
+  //
+  // If a future change DOES make bypass distinguishable, this test should
+  // fail and the docs should be revisited with it.
+  assert.equal(
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": "203.0.113.7" }), 1),
+    "203.0.113.7",
+    "one configured hop, one caller-written entry: indistinguishable from honest",
+  );
+  // And padding defeats a raised hop count, so the operator has no in-app
+  // lever: each setting hands back an entry the attacker chose.
+  for (const hops of [2, 3, 4]) {
+    const padded = Array.from({ length: hops - 1 }, () => "10.0.0.0").concat("203.0.113.7");
+    assert.equal(
+      trustedClientIpFrom(headersOf({ "x-forwarded-for": padded.join(", ") }), hops),
+      "10.0.0.0",
+      `hops=${hops} still returns an attacker-chosen entry under bypass`,
+    );
+  }
 });
 
 test("with no trusted proxy, no part of x-forwarded-for is believed", () => {

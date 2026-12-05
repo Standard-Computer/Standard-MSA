@@ -58,9 +58,12 @@ export function resolveTrustedProxyHops(env: Env): TrustedProxyConfig {
     return { hops: DEFAULT_TRUSTED_PROXY_HOPS, valid: true };
   }
   const text = raw.trim();
-  // Deliberately strict: Number("1abc") is NaN but parseInt("1abc") is 1, and
-  // quietly reading a truncated hop count out of a typo is how a throttle
-  // ends up trusting one hop too few.
+  // Stricter than parseInt, which is the trap that matters: Number("1abc") is
+  // NaN but parseInt("1abc") is 1, and quietly reading a truncated hop count
+  // out of a typo is how a throttle ends up trusting one hop too few. Not
+  // strict in general — "0x10", "0o7", "1e1", "0b1", "2." and "+1" all parse.
+  // MAX_TRUSTED_PROXY_HOPS bounds them and a parsed-but-wrong number only
+  // costs attribution, never safety, so the remaining looseness is cosmetic.
   const parsed = Number(text);
   if (!Number.isInteger(parsed)) {
     return {
@@ -112,9 +115,21 @@ export function trustedProxyHops(env: Env = process.env): number {
  *
  * Returns `null` — not trustworthy, caller must fall back to a global
  * counter — when `hops` is 0, when the header is missing, or when it carries
- * FEWER than `hops` entries. That last case is the misconfiguration or
- * proxy-bypass case: believing a short header would mean reading an element
- * the caller supplied.
+ * FEWER than `hops` entries. That last case is a header shorter than the
+ * trusted chain: a MISCONFIGURED `hops`, or a direct caller that did not
+ * bother to pad.
+ *
+ * PRECONDITION, and the limit of what this function can do: with `hops`
+ * above 0, the app must not be reachable except THROUGH those proxies. A
+ * caller that connects to this process directly writes the whole header, so
+ * it can send exactly `hops` entries and be believed — the short-header
+ * check does NOT catch that, and raising `hops` does not either, because the
+ * caller just pads (measured at `hops` 1, 2 and 3: each returned an
+ * attacker-chosen entry). No value closes it; nothing in a request
+ * distinguishes "my proxy appended this" from "I typed this". Network
+ * isolation is the only mitigation — see docs/SELF-HOSTING.md § "Login
+ * throttle". What IS closed is the value: a caller arriving through the
+ * proxies cannot move the index, whatever number is configured.
  */
 export function trustedClientIpFrom(
   get: (name: string) => string | null,
@@ -128,10 +143,15 @@ export function trustedClientIpFrom(
       .split(",")
       .map((part) => part.trim())
       .filter((part) => part !== "");
-    // Fewer hops recorded than configured: this request did not traverse the
-    // proxies we trust, so nothing in the header is vouched for.
+    // Shorter than the trusted chain, so the entry at the index below would
+    // be one no proxy of ours wrote. Catches a misconfigured `hops` and a
+    // careless direct caller; a direct caller that sends exactly `hops`
+    // entries is NOT caught and cannot be — see the precondition above.
     if (parts.length < hops) return null;
     const candidate = parts[parts.length - hops];
+    // The ternary is load-bearing, not dead code: do not "simplify" it away.
+    // It is the reason dropping the `hops < 1` guard above stays safe, since
+    // `parts[parts.length - 0]` is `undefined`.
     return candidate ? candidate.slice(0, MAX_IP_LENGTH) : null;
   }
 
