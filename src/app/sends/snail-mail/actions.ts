@@ -100,9 +100,14 @@ function positiveInt(raw: string | null): number | null {
 }
 
 /**
- * The gates every Stannp-touching action shares: operator, a readable
- * selection, a mapped agreement, the resolved rows. Refusals redirect from
- * inside; success returns everything the action needs.
+ * The gates every Stannp-touching action shares AFTER its own auth call: a
+ * readable selection, a mapped agreement, the resolved rows. Refusals
+ * redirect from inside; success returns everything the action needs.
+ *
+ * `requireOperator()` is NOT here — each action calls it itself, first, so
+ * the guard is visible in the action body the way the AUTH note in
+ * src/app/sends/actions.ts demands (and tests/auth/coverage.test.ts scans
+ * for): a guard hidden in a helper reads as an unguarded action.
  */
 async function resolveBatchRequest(formData: FormData): Promise<{
   selection: SendSelection;
@@ -111,7 +116,6 @@ async function resolveBatchRequest(formData: FormData): Promise<{
   documentId: number;
   templateId: number;
 }> {
-  await requireOperator("/sends");
   const params = formParams(formData);
   const parsed = parseSendSelection(params);
   if (!parsed.ok) {
@@ -187,6 +191,7 @@ function batchMessage(result: SnailMailBatchResult, test: boolean): string {
  * about, and a hand-made post naming any other send is refused.
  */
 export async function previewSnailMailLetterAction(formData: FormData): Promise<void> {
+  await requireOperator("/sends");
   const request = await resolveBatchRequest(formData);
   const sendId = positiveInt(formParams(formData).get(PREVIEW_SEND_FIELD));
   if (sendId === null) {
@@ -223,6 +228,7 @@ export async function previewSnailMailLetterAction(formData: FormData): Promise<
  * per-row results render from the test letter rows on the screen.
  */
 export async function testSnailMailBatchAction(formData: FormData): Promise<void> {
+  await requireOperator("/sends");
   const request = await resolveBatchRequest(formData);
   const result = await runSnailMailBatch(
     request.sendIds,
@@ -253,6 +259,7 @@ export async function testSnailMailBatchAction(formData: FormData): Promise<void
  * recipients whose earlier send was superseded.
  */
 export async function postSnailMailBatchAction(formData: FormData): Promise<void> {
+  await requireOperator("/sends");
   const request = await resolveBatchRequest(formData);
   const settings = await stannpSettings();
   if (settings.testMode) {
