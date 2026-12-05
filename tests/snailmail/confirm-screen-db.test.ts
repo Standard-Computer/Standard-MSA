@@ -572,6 +572,69 @@ test("live post behind a loopback base URL: refused even when confirmed, zero ro
   }
 });
 
+// The SHA-6075 review's own negative control, kept as a test (blocking 1):
+// key stored, LIVE mode, confirmation ticked, public base URL — and the offer
+// switch OFF, which is also `enabled`'s DEFAULT, so this is a fresh install's
+// state, not only an operator's explicit choice. The disabled menu button is
+// not a gate; the action body must refuse this post before anything touches
+// Stannp, exactly as it refuses the other three live gates.
+test("live post with the offer switch off: refused, zero rows, zero Stannp calls", async () => {
+  await configureSnailMail({ testMode: false });
+  await settings.updateStannpSettings({ enabled: false });
+  const ready = await sendFor(mailable("ready@client.example", "Red Dy"));
+  const eventsBefore = await prisma.sendEvent.count();
+
+  const stub = stubGlobalFetch([{ status: 200, body: createdLetterBody() }]);
+  try {
+    const target = await runAction(actions.postSnailMailBatchAction, [
+      ...selectionOf([ready]),
+      agreementField(),
+      [copy.LIVE_MODE_CONFIRM_FIELD, "on"],
+    ]);
+    assert.equal(succeeded(target), false);
+    assert.ok(message(target).includes(screen.SNAIL_MAIL_NOT_OFFERED));
+    assert.equal(stub.calls.length, 0, "an install with Snail Mail off calls Stannp ZERO times");
+    assert.equal(await prisma.snailMailLetter.count(), 0, "and writes NO letter row");
+    assert.equal(await prisma.sendEvent.count(), eventsBefore, "and no event");
+  } finally {
+    stub.restore();
+  }
+});
+
+// The same switch gates the test path too — the gate lives in the shared
+// resolver, so preview/test (which cost nothing but still call Stannp) and
+// the live post cannot disagree about availability. Unconfigured is the
+// other not-offered reason, pinned here through the third action.
+test("batch test with the offer switch off, and preview with no key: both refused, zero calls", async () => {
+  await configureSnailMail({ testMode: false });
+  await settings.updateStannpSettings({ enabled: false });
+  const ready = await sendFor(mailable("ready@client.example", "Red Dy"));
+
+  const stub = stubGlobalFetch([{ status: 200, body: createdLetterBody() }]);
+  try {
+    const testTarget = await runAction(actions.testSnailMailBatchAction, [
+      ...selectionOf([ready]),
+      agreementField(),
+    ]);
+    assert.equal(succeeded(testTarget), false);
+    assert.ok(message(testTarget).includes(screen.SNAIL_MAIL_NOT_OFFERED));
+
+    await prisma.integrationCredential.deleteMany();
+    const previewTarget = await runAction(actions.previewSnailMailLetterAction, [
+      ...selectionOf([ready]),
+      agreementField(),
+      [screen.PREVIEW_SEND_FIELD, String(ready)],
+    ]);
+    assert.equal(succeeded(previewTarget), false);
+    assert.ok(message(previewTarget).includes(copy.SNAIL_MAIL_UNCONFIGURED));
+
+    assert.equal(stub.calls.length, 0);
+    assert.equal(await prisma.snailMailLetter.count(), 0);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("live post, confirmed: posts once, appends letter_created, and a re-run mails nobody twice", async () => {
   await configureSnailMail({ testMode: false });
   const ready = await sendFor(mailable("ready@client.example", "Red Dy"));

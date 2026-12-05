@@ -233,6 +233,19 @@ export const SURFACES: readonly Surface[] = [
   // server action each one's form posts.
   { pattern: "/sends/reminders/enable", kind: "operator", refusal: "redirect" },
   { pattern: "/sends/reminders", kind: "operator", refusal: "redirect" },
+  // The Snail Mail confirm screen (SHA-6073 / GH #54 Part C), for exactly the
+  // `/sends/preview` and `/sends/reminders` reason: "snail-mail" is a literal
+  // segment that `/sends/[id]` below would otherwise swallow, so leaving it
+  // out does not fall through to UNMATCHED — it is silently classified as the
+  // send DETAIL screen, and tests/auth/coverage.test.ts stays green because
+  // the two happen to want the same answer today (measured; SHA-6075 review,
+  // blocking 2). This screen resolves a selection of real sends, renders
+  // their postal addresses and fronts the action that SPENDS MONEY; the
+  // inventory mis-describing it as the detail page is not a decision. The
+  // pattern pin in tests/auth/surfaces.test.ts is what holds the order. A
+  // SCREEN, so `redirect`: the things that post letters are the server
+  // actions its forms post, each behind its own requireOperator().
+  { pattern: "/sends/snail-mail", kind: "operator", refusal: "redirect" },
   // The operator's read-only preview of the recipient's copy (SHA-5908 /
   // GH #50 §4). Listed explicitly, not left to UNMATCHED: it renders the
   // agreement body prepared for one named recipient, so "deny by default"

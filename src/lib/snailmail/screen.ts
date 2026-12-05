@@ -83,6 +83,12 @@ export function attestationWarning(
  * Hostnames that can never be a RECIPIENT'S route to this install. The list
  * is loopback shapes only — a private LAN address is the operator's own call,
  * but a loopback printed on paper is reachable by nobody.
+ *
+ * `"[::1]"` is the entry that does the IPv6 work: on this repo's Node (v24),
+ * `new URL("http://[::1]/").hostname` is `"[::1]"` WITH the brackets —
+ * measured, and re-measured by the SHA-6075 review. `"::1"` is kept as the
+ * belt-and-braces spelling (WHATWG once answered without brackets, and some
+ * runtimes still do); do not "clean up" either one as dead.
  */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
 

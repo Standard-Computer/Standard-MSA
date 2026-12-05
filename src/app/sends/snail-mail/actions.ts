@@ -8,6 +8,9 @@
 // hand-made post that never saw the screen:
 //
 //   - requireOperator() first, always.
+//   - The offer switch next, for every Stannp-touching action: an install
+//     where Snail Mail is unconfigured or turned off must not call Stannp at
+//     all, and `enabled` defaults to false (resolveBatchRequest's note).
 //   - The selection is re-parsed and re-resolved through the SAME gate the
 //     other bulk actions use, and the batch is re-planned at action time —
 //     the pre-flight the operator confirmed is a PREVIEW, minutes old.
@@ -51,8 +54,14 @@ import {
   SNAIL_MAIL_BASE_URL_REFUSAL,
   SNAIL_MAIL_TEST_MODE_REFUSAL,
   isPublicBaseUrl,
+  snailMailActionState,
 } from "@/lib/snailmail/screen";
-import { stannpSettings, stannpTemplateMappings } from "@/lib/snailmail/settings";
+import {
+  snailMailConfigured,
+  stannpSettings,
+  stannpTemplateMappings,
+  type ResolvedStannpSettings,
+} from "@/lib/snailmail/settings";
 import { requireOperator } from "@/lib/auth/page";
 
 /** The posted fields, read as the query parameters they mirror — the same
@@ -100,9 +109,19 @@ function positiveInt(raw: string | null): number | null {
 }
 
 /**
- * The gates every Stannp-touching action shares AFTER its own auth call: a
- * readable selection, a mapped agreement, the resolved rows. Refusals
- * redirect from inside; success returns everything the action needs.
+ * The gates every Stannp-touching action shares AFTER its own auth call: the
+ * offer switch, a readable selection, a mapped agreement, the resolved rows.
+ * Refusals redirect from inside; success returns everything the action needs,
+ * including the settings row, so the live action's test-mode gate reads the
+ * SAME row this one did.
+ *
+ * The offer switch is re-asked HERE, not only on the /sends menu, because a
+ * server action is a POST endpoint and a disabled button is not a gate
+ * (SHA-6075 review, blocking 1): `enabled` defaults to FALSE, so a fresh
+ * install, a missing row and the operator's explicit off-switch all have to
+ * refuse a hand-made post — before anything touches Stannp, and through the
+ * same `snailMailActionState` rule the menu and the confirm screen render
+ * from, so the action and the screens cannot disagree about availability.
  *
  * `requireOperator()` is NOT here — each action calls it itself, first, so
  * the guard is visible in the action body the way the AUTH note in
@@ -115,6 +134,7 @@ async function resolveBatchRequest(formData: FormData): Promise<{
   sendIds: number[];
   documentId: number;
   templateId: number;
+  settings: ResolvedStannpSettings;
 }> {
   const params = formParams(formData);
   const parsed = parseSendSelection(params);
@@ -123,6 +143,11 @@ async function resolveBatchRequest(formData: FormData): Promise<{
   }
   const documentId = positiveInt(params.get(AGREEMENT_PARAM));
   const query = screenQuery(parsed.selection, documentId);
+  const [configured, settings] = await Promise.all([snailMailConfigured(), stannpSettings()]);
+  const state = snailMailActionState({ configured, enabled: settings.enabled });
+  if (!state.offered) {
+    finishOn(query, false, state.reason);
+  }
   if (documentId === null) {
     finishOn(query, false, "That post does not say which agreement to mail. Choose one and try again.");
   }
@@ -144,6 +169,7 @@ async function resolveBatchRequest(formData: FormData): Promise<{
     sendIds: resolved.sends.map((send) => send.id),
     documentId,
     templateId: mapping.stannpTemplateId,
+    settings,
   };
 }
 
@@ -243,7 +269,8 @@ export async function testSnailMailBatchAction(formData: FormData): Promise<void
  * The LIVE post (GH #54 § 2) — the one action in this lane that spends
  * money. Gates, in order, each leaving the batch entirely undone:
  *
- *   - everything `resolveBatchRequest` asks (operator, selection, mapping);
+ *   - everything `resolveBatchRequest` asks (operator, the offer switch,
+ *     selection, mapping);
  *   - test mode must be OFF: the send step is live-mode only;
  *   - the explicit confirmation (LIVE_MODE_CONFIRM_FIELD), because this
  *     spends money — refused with LIVE_MODE_NOT_CONFIRMED, and the refusal
@@ -261,8 +288,7 @@ export async function testSnailMailBatchAction(formData: FormData): Promise<void
 export async function postSnailMailBatchAction(formData: FormData): Promise<void> {
   await requireOperator("/sends");
   const request = await resolveBatchRequest(formData);
-  const settings = await stannpSettings();
-  if (settings.testMode) {
+  if (request.settings.testMode) {
     finishOn(request.query, false, SNAIL_MAIL_TEST_MODE_REFUSAL);
   }
   if (formData.get(LIVE_MODE_CONFIRM_FIELD) !== "on") {
