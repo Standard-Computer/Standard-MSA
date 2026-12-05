@@ -43,7 +43,11 @@ import {
   TEST_MODE_EXPLANATION,
 } from "@/lib/snailmail/copy";
 import { SNAIL_MAIL_MERGE_FIELDS, stannpMergeToken } from "@/lib/snailmail/mergeFields";
-import { stannpSettings, stannpTemplateMappings } from "@/lib/snailmail/settings";
+import {
+  snailMailConfigured,
+  stannpSettings,
+  stannpTemplateMappings,
+} from "@/lib/snailmail/settings";
 import { STANNP_BASE_URL } from "@/lib/snailmail/stannp";
 import { cachedTemplates } from "@/lib/snailmail/templateCache";
 import {
@@ -67,18 +71,13 @@ export default async function SnailMailSettingsPage({
   const stored = (await listStoredIntegrationCredentials()).find((row) => row.slug === "stannp");
   const unreadable = (await unreadableIntegrationCredentials()).has("stannp");
   const envSet = integrationEnvSet("stannp");
-  // "Configured" is about whether a CALL can be made, so this has to agree
-  // with resolveIntegrationKey() exactly — and that FAILS CLOSED on an
-  // unreadable stored row, before it ever consults the env fallback.
-  //
-  // So `unreadable` short-circuits everything, including `envSet`. Writing
-  // this as `(stored && !unreadable) || envSet` is wrong in the one state
-  // that matters: a stored row this instance cannot decrypt, on an instance
-  // that also has STANNP_API_KEY set, would report CONFIGURED on screen while
-  // every Stannp call failed closed — the screen disagreeing with the
-  // resolver about whether the integration works, which is SHA-5828's defect
-  // wearing different clothes. tests/snailmail/screen-db.test.ts pins it.
-  const configured = unreadable ? false : stored !== undefined || envSet;
+  // "Configured" is about whether a CALL can be made. The rule — unreadable
+  // fails closed and short-circuits even `envSet` — lives in
+  // snailMailConfigured() (src/lib/snailmail/settings.ts) since SHA-6073,
+  // because the /sends Actions menu now reads it too and the two screens must
+  // not disagree about whether the integration works.
+  // tests/snailmail/screen-db.test.ts pins it.
+  const configured = await snailMailConfigured();
 
   const presence = describeCredentialPresence({
     ...(stored === undefined ? {} : { stored: { last4: stored.last4, savedAt: stored.savedAt } }),
