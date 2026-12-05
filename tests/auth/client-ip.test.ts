@@ -105,6 +105,54 @@ test("a direct caller sending exactly `hops` entries IS believed — the precond
   }
 });
 
+test("over-counting hops is a bypass; under-counting only costs attribution", () => {
+  // The H > R shape, which the padding case above does not reach: the header
+  // is EXACTLY `hops` long and arrives through an honest ONE-proxy chain, so
+  // the short-header check passes and the index lands on the entry the CALLER
+  // sent rather than the one the proxy appended. No direct access to the app
+  // is involved — this is the over-configuration hazard, not the
+  // reachability precondition, and the two are independent.
+  //
+  // "9.9.9.9" is the caller's own prefix; "203.0.113.9" is what the single
+  // real proxy appended.
+  const throughOneProxy = headersOf({ "x-forwarded-for": "9.9.9.9, 203.0.113.9" });
+  assert.equal(
+    trustedClientIpFrom(throughOneProxy, 1),
+    "203.0.113.9",
+    "hops == chain: the entry the proxy wrote",
+  );
+  assert.equal(
+    trustedClientIpFrom(throughOneProxy, 2),
+    "9.9.9.9",
+    "hops > chain: caller-chosen, so this direction is NOT merely blunt",
+  );
+  // ...and rotating that prefix earns a fresh key per attempt, which is the
+  // defect this card closed for a correctly configured instance.
+  const overCounted = new Set(
+    Array.from({ length: 25 }, (_, i) =>
+      trustedClientIpFrom(headersOf({ "x-forwarded-for": `9.9.${i}.1, 203.0.113.9` }), 2),
+    ),
+  );
+  assert.equal(overCounted.size, 25, "over-counting restores fresh-allowance-per-attempt");
+
+  // Under-counting is the safe direction: against a real TWO-proxy chain a
+  // hops=1 reader stays inside the proxy-written suffix, so the same 25
+  // rotated spoofs collapse onto one (blunt, but unspoofable) key.
+  const underCounted = new Set(
+    Array.from({ length: 25 }, (_, i) =>
+      trustedClientIpFrom(
+        headersOf({ "x-forwarded-for": `9.9.${i}.1, 203.0.113.9, 172.16.0.2` }),
+        1,
+      ),
+    ),
+  );
+  assert.deepEqual(
+    [...underCounted],
+    ["172.16.0.2"],
+    "under-counting lands on a proxy's own address: attribution lost, not safety",
+  );
+});
+
 test("with no trusted proxy, no part of x-forwarded-for is believed", () => {
   const h = headersOf({ "x-forwarded-for": "192.0.2.50, 172.16.0.2", "x-real-ip": "198.51.100.7" });
   assert.equal(trustedClientIpFrom(h, 0), null);
@@ -176,6 +224,21 @@ test("a malformed hop count falls back to trusting nothing, with a reason", () =
       got.valid === false && got.reason.includes("TRUSTED_PROXY_HOPS"),
       `${raw} must name the variable in its reason`,
     );
+  }
+});
+
+test("a hop count that is not plain decimal digits is refused, not coerced", () => {
+  // Every one of these satisfies Number() AND Number.isInteger(), so an
+  // isInteger-only resolver accepts them: "0x10" as 16, "0o7" as 7, "1e1" as
+  // 10, "0b1" as 1, "2." as 2, "+1" as 1. The first three resolve above any
+  // realistic chain, and over-counting is the bypassing direction (see the
+  // hop-counting test above) — so coercing them would turn a typo into a
+  // caller-chooses-its-own-key hole rather than a loss of attribution.
+  // MAX_TRUSTED_PROXY_HOPS bounds the magnitude and cannot help with this.
+  for (const raw of ["0x10", "0o7", "1e1", "0b1", "2.", "+1"]) {
+    const got = resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: raw });
+    assert.equal(got.hops, DEFAULT_TRUSTED_PROXY_HOPS, `${raw} must not trust a hop`);
+    assert.equal(got.valid, false, `${raw} must be reported invalid`);
   }
 });
 

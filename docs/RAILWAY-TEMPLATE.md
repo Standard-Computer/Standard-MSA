@@ -164,8 +164,14 @@ which an attacker can trip to lock the operator out for 15 minutes at a time
 template, because the right number depends on what the operator puts in
 front — Cloudflare proxying a Railway domain makes it 2 — and baking in `1`
 would be wrong for them in the direction that matters. Confirm the number
-against your own chain before relying on it; too high only costs
-attribution, never safety.
+against your own chain before relying on it, and if you are unsure, **count
+low**: too low is blunt but safe, while **too high is a bypass** — the app
+then reads an entry the *caller* wrote instead of one Railway's edge wrote,
+and the caller pads the header to reach it. That matters here specifically
+because the generated `*.up.railway.app` hostname normally keeps answering
+after a Cloudflare-proxied custom domain is attached, so that route is still
+**one** hop: a `2` set for the Cloudflare path is an open bypass on the
+Railway one (docs/SELF-HOSTING.md § "Login throttle").
 
 `1` is safe to set on Railway for a reason worth naming: the Railway edge is
 the **only** ingress — the service is not otherwise addressable, so there is
