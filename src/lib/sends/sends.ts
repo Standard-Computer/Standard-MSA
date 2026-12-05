@@ -96,8 +96,10 @@ export async function appendSendEvent(
   }
 
   // Row writes only (SHA-2960): queue `send.<type>` for any webhook
-  // subscriptions; the network happens later in the delivery sweep.
-  await enqueueSendEventWebhooks(sendId, input.type, db);
+  // subscriptions; the network happens later in the delivery sweep. The
+  // meta rides along for the letter events, whose payload is ids-only
+  // (SHA-6061 — see LETTER_EVENT_TYPES in webhooks.ts).
+  await enqueueSendEventWebhooks(sendId, input.type, db, input.meta ?? {});
 }
 
 /**

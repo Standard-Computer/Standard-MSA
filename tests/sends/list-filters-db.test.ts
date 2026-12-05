@@ -89,6 +89,7 @@ let openRoute: typeof import("../../src/app/api/email/open/[id]/route");
 
 let apiKey = "";
 let msaVersionId = 0;
+let msaDocId = 0;
 let addendumVersionId = 0;
 let addendumDocId = 0;
 
@@ -158,6 +159,7 @@ beforeEach(async () => {
   // first would hit the FK and leave the previous test's documents behind.
   await prisma.emailDeliveryEvent.deleteMany();
   await prisma.emailOutbound.deleteMany();
+  await prisma.snailMailLetter.deleteMany();
   await prisma.acceptanceRecord.deleteMany();
   await prisma.sendEvent.deleteMany();
   await prisma.send.deleteMany();
@@ -183,6 +185,7 @@ beforeEach(async () => {
     include: { versions: true },
   });
   msaVersionId = msa.versions[0].id;
+  msaDocId = msa.id;
 
   const addendum = await prisma.legalDocument.create({
     data: {
@@ -231,6 +234,14 @@ type Fixture = {
    * the cross-check depend on that action's eligibility rules as well.
    */
   remindersOn?: boolean;
+  /**
+   * A SnailMailLetter row for this send (SHA-6061 / GH #54 §B7), written as
+   * a row for the same reason `accepted` and `remindersOn` are: the chips
+   * read records, and only a "live" (confirmed, Stannp id present) letter
+   * may count as mailed — "test" and "unknown" are the two states the
+   * letterMailed predicate must NOT match.
+   */
+  letter?: "live" | "test" | "unknown";
 };
 
 async function seed(fixture: Fixture): Promise<number> {
@@ -255,6 +266,19 @@ async function seed(fixture: Fixture): Promise<number> {
     await prisma.send.update({
       where: { id: send.id },
       data: { reminderEnabledAt: new Date("2026-11-21T09:00:00Z") },
+    });
+  }
+  if (fixture.letter) {
+    await prisma.snailMailLetter.create({
+      data: {
+        sendId: send.id,
+        documentId: msaDocId,
+        stannpTemplateId: 4242,
+        stannpLetterId: fixture.letter === "live" ? "987654" : null,
+        status: fixture.letter === "live" ? "received" : fixture.letter === "test" ? "test" : "unknown",
+        testMode: fixture.letter === "test",
+        liveMailRound: fixture.letter === "test" ? null : 1,
+      },
     });
   }
   if (fixture.outbound) {
@@ -334,6 +358,12 @@ async function seedEveryState(): Promise<Record<string, number>> {
       events: ["sent"],
       remindersOn: true,
     }),
+    // The three letter states (SHA-6061 / GH #54 §B7). None has a `sent`
+    // event, so they also exercise the Not sent / Sent flip: only the
+    // CONFIRMED live letter moves a send from Not sent to Sent.
+    letterMailed: await seed({ email: "letter-mailed@example.test", letter: "live" }),
+    letterTestOnly: await seed({ email: "letter-test@example.test", letter: "test" }),
+    letterUnknown: await seed({ email: "letter-unknown@example.test", letter: "unknown" }),
     onAddendum: await seed({
       email: "addendum@example.test",
       versionId: addendumVersionId,
@@ -430,6 +460,19 @@ test("the fixture really is in the states the cross-check depends on", async () 
   assert.ok(await has("notSent", ids.queued), "queued mail has no sent event yet");
   assert.ok(!(await has("notSent", ids.sentOnly)));
   assert.ok(await has("sent", ids.sentOnly));
+
+  // The letter states (SHA-6061 / GH #54 §B7). A CONFIRMED live letter is
+  // the one thing besides a `sent` event that counts as sent; a test run
+  // and an unknown-outcome claim both leave the send in Not sent, and
+  // neither is "Letter mailed".
+  assert.ok(await has("letterMailed", ids.letterMailed));
+  assert.ok(await has("sent", ids.letterMailed), "a mailed letter counts as sent");
+  assert.ok(!(await has("notSent", ids.letterMailed)));
+  assert.ok(!(await has("letterMailed", ids.letterTestOnly)), "a test letter dispatches nothing");
+  assert.ok(await has("notSent", ids.letterTestOnly));
+  assert.ok(!(await has("letterMailed", ids.letterUnknown)), "unknown outcome is not an assertion");
+  assert.ok(await has("notSent", ids.letterUnknown));
+  assert.ok(!(await has("letterMailed", ids.sentOnly)), "email alone is not a letter");
 
   // Delivery failure is read off EmailOutbound, which has no FK to Send.
   assert.ok(await has("deliveryFailed", ids.failed));

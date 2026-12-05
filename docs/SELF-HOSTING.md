@@ -328,13 +328,14 @@ For bounce/complaint tracking, point your provider's event webhook at
 ### Scheduled jobs
 
 **Most of this now runs itself — no external cron needed.** The app starts an
-in-process timer at boot that runs three jobs every five minutes:
+in-process timer at boot that runs four jobs every five minutes:
 
 | Job | What it does |
 |---|---|
 | Email queue | retries outbound mail that failed, and sends what is queued |
 | Webhook deliveries | signed POSTs to your `/api/v1/webhooks` subscriptions, with retries |
 | MSA reminders | the day 3 / day 7 reminder sweep (Settings → reminders) |
+| Snail mail | polls Stannp for posted letters still in transit and records status changes |
 
 If you upgraded from a version before this and never wired a cron, **those
 first two have not been running on your install** — and they will start the
@@ -363,14 +364,15 @@ when something calls it:
 #### Using your own scheduler instead
 
 Set **`DISABLE_INTERNAL_SCHEDULER=1`** and restart. The timer does not start
-(the boot log says so), and you drive all four endpoints yourself. Every one
+(the boot log says so), and you drive all five endpoints yourself. Every one
 takes `Authorization: Bearer $CRON_SECRET`:
 
 ```cron
-*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/email      # outbound mail queue + retries
-*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/webhooks   # signed webhook deliveries + retries
-*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/reminders  # MSA reminder sweep
-*/10 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/liveness   # /legal embed liveness monitor
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/email       # outbound mail queue + retries
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/webhooks    # signed webhook deliveries + retries
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/reminders   # MSA reminder sweep
+*/5  * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/snail-mail  # Stannp letter status sweep
+*/10 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-INSTALL/api/cron/liveness    # /legal embed liveness monitor
 ```
 
 The endpoints work whether or not the timer is running, so you can also point

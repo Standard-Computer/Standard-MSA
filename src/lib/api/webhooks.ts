@@ -147,19 +147,53 @@ export async function enqueueWebhookEvent(
 }
 
 /**
+ * The letter event types, whose webhook payload is IDS AND STATUS ONLY
+ * (SHA-6061, GH #54 § 5: "Webhook `send.letter_created` carries ids and
+ * status only"). Every other send event ships the send's full wire shape,
+ * recipient included — that is the subscriber's own data arriving over an
+ * HMAC-signed channel — but a LETTER event exists because a postal address
+ * was just used, and the spec draws the line at that address ever riding a
+ * webhook. The event's meta already carries exactly the three safe facts,
+ * written by the only two writers (mail.ts, sweepLetters.ts).
+ */
+const LETTER_EVENT_TYPES = ["letter_created", "letter_status"] as const;
+
+/**
  * The send-lifecycle hook `appendSendEvent` calls after writing an event:
  * loads the send's wire shape and queues `send.<type>`. Skips the read
  * entirely when nothing subscribes.
+ *
+ * `meta` is the event's own meta, forwarded so the letter branch can carry
+ * its ids without re-reading the trail it was just written to.
  */
 export async function enqueueSendEventWebhooks(
   sendId: number,
   type: string,
   db: Db = prisma,
+  meta: Record<string, unknown> = {},
 ): Promise<void> {
   const eventType = `send.${type}`;
   if (!isWebhookEventType(eventType)) return;
   const anyHook = await db.webhook.findFirst({ where: { active: true, revokedAt: null } });
   if (!anyHook) return;
+
+  if ((LETTER_EVENT_TYPES as readonly string[]).includes(type)) {
+    // Named keys, not a meta passthrough: the shape here is the published
+    // contract, and a future meta key must not ride into it unreviewed.
+    await enqueueWebhookEvent(
+      eventType,
+      {
+        send: { id: sendId },
+        letter: {
+          stannpLetterId: typeof meta.stannpLetterId === "string" ? meta.stannpLetterId : null,
+          status: typeof meta.status === "string" ? meta.status : null,
+          templateId: typeof meta.templateId === "number" ? meta.templateId : null,
+        },
+      },
+      db,
+    );
+    return;
+  }
 
   const send = await db.send.findUnique({
     where: { id: sendId },

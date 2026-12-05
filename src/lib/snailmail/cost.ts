@@ -17,12 +17,18 @@
 /** GH #54 § 2's wording for a cost Stannp did not quote. */
 export const PER_STANNP_PRICING = "per Stannp pricing";
 
-/** A plain decimal string: optional minus, digits, optional fraction. */
-const DECIMAL = /^-?\d+(\.\d+)?$/;
+// A plain decimal string: optional minus, digits, optional fraction. Two
+// literal patterns rather than `/^-?\d+(\.\d+)?$/` — the natural spelling —
+// because eslint-plugin-security's safe-regex heuristic rejects the optional
+// group; the same trade src/lib/sends/address.ts documents on its ZIP
+// patterns. Two literals say the same thing with nothing to analyse.
+const DECIMAL_WHOLE = /^-?\d+$/;
+const DECIMAL_FRACTION = /^-?\d+\.\d+$/;
 
 /** Is this string a cost this module can add? Exported for the tests. */
 export function isDecimalString(raw: string): boolean {
-  return DECIMAL.test(raw.trim());
+  const trimmed = raw.trim();
+  return DECIMAL_WHOLE.test(trimmed) || DECIMAL_FRACTION.test(trimmed);
 }
 
 /** A decimal string as a scaled BigInt: "1.15" -> { units: 115n, scale: 2 }. */
