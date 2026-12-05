@@ -165,28 +165,74 @@ test("client_address FALLS BACK to the structured parts when the free text is em
   );
   assert.equal(composed.client_address, "100 Main St, Suite 4, Springfield, IL 62701, US");
 
-  // Every part is optional, so a sparse structured address composes a line a
-  // human would write rather than a run of stray punctuation.
-  const sparse = recipientMergeVars(
-    normalizeRecipientInput({
-      email: "dana@mail.shadowpsa.com",
-      city: "Springfield",
-      state: "IL",
-      postalCode: "62701",
-    }),
-  );
-  assert.equal(sparse.client_address, "Springfield, IL 62701");
+  // Above the floor below, every remaining part stays optional: a street and
+  // a city with no state, ZIP or country still compose a line a human would
+  // write rather than a run of stray punctuation.
   assert.equal(
     recipientMergeVars(
-      normalizeRecipientInput({ email: "d@mail.shadowpsa.com", addressLine1: "100 Main St" }),
+      normalizeRecipientInput({
+        email: "d@mail.shadowpsa.com",
+        addressLine1: "100 Main St",
+        city: "Springfield",
+      }),
     ).client_address,
-    "100 Main St",
+    "100 Main St, Springfield",
   );
+});
+
+test("client_address is OMITTED rather than composed from a single fragment", () => {
+  // The defect this pins, measured through POST /api/v1/sends and read back
+  // off Send.mergedVarsJson: a lone `country` of "US" froze
+  // `client_address: "US"`, so the Standard MSA's notices clause rendered
+  // "Notices shall be sent to the Client at US." — a confident sentence
+  // naming a place no notice can be delivered to, frozen into a signed
+  // agreement. A lone city froze "Lincoln", a lone ZIP "68502", a lone
+  // second line "Suite 4".
+  //
+  // Omission is not a smaller version of that answer, it is the RIGHT one:
+  // the token falls through to its default and the clause reads "…at the
+  // Client's address of record", which is true and complete. So this asserts
+  // omission POSITIVELY — `in`, not a comparison against "" — because an
+  // empty string would print the hole this module exists to avoid.
+  const fragments: Record<string, string>[] = [
+    { country: "US" },
+    { city: "Lincoln" },
+    { postalCode: "68502" },
+    { addressLine2: "Suite 4" },
+    { state: "NE" },
+    // A street with no locality, and a locality with no street: each half of
+    // the floor alone is still not an address.
+    { addressLine1: "100 Main St" },
+    { city: "Springfield", state: "IL", postalCode: "62701" },
+    { addressLine1: "100 Main St", addressLine2: "Suite 4", state: "IL", postalCode: "62701" },
+  ];
+  for (const fragment of fragments) {
+    const vars = recipientMergeVars(
+      normalizeRecipientInput({ email: "d@mail.shadowpsa.com", ...fragment }),
+    );
+    assert.equal(
+      "client_address" in vars,
+      false,
+      `${JSON.stringify(fragment)} composed client_address ${JSON.stringify(vars.client_address)} ` +
+        "— a notices clause must not name an address assembled from one fragment",
+    );
+    // ...while the parts that WERE captured still fill their own tokens, so
+    // this is an omission of the composed line and not of the address data.
+    if (fragment.city !== undefined) assert.equal(vars.client_city, fragment.city);
+    if (fragment.postalCode !== undefined) assert.equal(vars.client_zip, fragment.postalCode);
+  }
+
+  // And free text is unaffected by the floor: it is the operator's own line,
+  // so it prints whole however sparse the structured parts beside it are.
   assert.equal(
     recipientMergeVars(
-      normalizeRecipientInput({ email: "d@mail.shadowpsa.com", postalCode: "62701" }),
+      normalizeRecipientInput({
+        email: "d@mail.shadowpsa.com",
+        address: "behind the blue door",
+        country: "US",
+      }),
     ).client_address,
-    "62701",
+    "behind the blue door",
   );
 });
 

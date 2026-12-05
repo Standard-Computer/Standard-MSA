@@ -90,7 +90,7 @@ const MERGE_FIELDS: readonly SnailMailMergeField[] = [
   { name: "client_name", description: "Who the agreement is with, as a human would say it.", kind: "merge", alwaysPresent: true },
   { name: "client_legal_name", description: "The client's legal entity name.", kind: "merge", alwaysPresent: false },
   { name: "client_company", description: "The client's company name.", kind: "merge", alwaysPresent: false },
-  { name: "client_address", description: "The client's address on one line — the free-text address when the send captured one, else the structured parts composed.", kind: "merge", alwaysPresent: false },
+  { name: "client_address", description: "The client's address on one line — the free-text address when the send captured one, else the structured parts composed, which needs at least a street line and a city.", kind: "merge", alwaysPresent: false },
   { name: "client_email", description: "The client's email address.", kind: "merge", alwaysPresent: false },
   { name: "client_phone", description: "The client's phone number.", kind: "merge", alwaysPresent: false },
   // SHA-5899 / GH #54. Filled from the structured address columns, never
