@@ -42,10 +42,13 @@ import {
 
 /**
  * At most this many LETTERS per action (GH #54 § 2: "Batch cap (default 50
- * per action, configurable)"). A bound on the posts, not on the plan:
- * every selected recipient is still classified so the pre-flight can show
- * every skip, and the rows past the cap are reported as such rather than
- * silently dropped.
+ * per action, configurable)"). A bound on the letters that MAY HAVE COST
+ * MONEY — confirmed posts and unknown outcomes alike, because a create whose
+ * answer never came back may have been printed and charged (Part B reviewer
+ * finding #3; counting only confirmed posts would let a run of timeouts spend
+ * past the cap). Not a bound on the plan: every selected recipient is still
+ * classified so the pre-flight can show every skip, and the rows past the cap
+ * are reported as such rather than silently dropped.
  */
 export const SNAIL_MAIL_BATCH_CAP = 50;
 
@@ -215,6 +218,11 @@ export async function runSnailMailBatch(
     capHit: false,
   };
 
+  // What the cap counts: every letter that may have been charged. `posted`
+  // alone under-counts — an `unknown` outcome keeps its claim because the
+  // letter MAY exist, and a letter that may exist may have cost money.
+  let spent = 0;
+
   for (const planned of plan.letters) {
     const base = { recipientId: planned.recipientId, email: planned.email };
     try {
@@ -227,7 +235,7 @@ export async function runSnailMailBatch(
         continue;
       }
 
-      if (result.posted >= cap) {
+      if (spent >= cap) {
         // Nothing claimed, nothing spent: these rows are simply still
         // eligible, and the report says so instead of pretending the batch
         // covered them.
@@ -279,8 +287,13 @@ export async function runSnailMailBatch(
       });
       if (outcome.ok) {
         result.posted += 1;
+        spent += 1;
         result.outcomes.push({ ...base, disposition: { kind: "posted", outcome } });
       } else {
+        // An `unknown` outcome keeps its claim and may have been charged, so
+        // it spends a cap slot like a post does. Every other failure kind
+        // means nothing exists and nothing was charged.
+        if (outcome.kind === "unknown") spent += 1;
         result.failed += 1;
         result.outcomes.push({
           ...base,

@@ -2,6 +2,11 @@ import "server-only";
 
 import type { StannpSettings } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import {
+  integrationEnvSet,
+  listStoredIntegrationCredentials,
+  unreadableIntegrationCredentials,
+} from "@/lib/secrets/integration";
 
 // The StannpSettings singleton (SHA-5896, GH #53 § 1). Reads never 500 an
 // empty install: a missing row resolves to defaults, and the first write
@@ -49,6 +54,24 @@ function resolve(row: StannpSettings | null): ResolvedStannpSettings {
 export async function stannpSettings(): Promise<ResolvedStannpSettings> {
   const row = await prisma.stannpSettings.findFirst({ orderBy: { id: "asc" } });
   return resolve(row);
+}
+
+/**
+ * Can a Stannp call be made at all? THE one copy of the rule the settings
+ * screen used to compute inline (SHA-5896), now shared with the /sends
+ * Actions menu and the confirm screen (SHA-6073 / GH #54 Part C).
+ *
+ * It has to agree with resolveIntegrationKey() exactly — and that FAILS
+ * CLOSED on an unreadable stored row, before it ever consults the env
+ * fallback. So `unreadable` short-circuits everything, including `envSet`:
+ * a stored row this instance cannot decrypt, on an instance that also has
+ * STANNP_API_KEY set, must report unconfigured, because every call would
+ * fail closed. tests/snailmail/screen-db.test.ts pins the screen half.
+ */
+export async function snailMailConfigured(): Promise<boolean> {
+  if ((await unreadableIntegrationCredentials()).has("stannp")) return false;
+  const stored = (await listStoredIntegrationCredentials()).some((row) => row.slug === "stannp");
+  return stored || integrationEnvSet("stannp");
 }
 
 export type StannpSettingsPatch = Partial<{

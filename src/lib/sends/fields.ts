@@ -67,14 +67,19 @@ export const OPTIONAL_RECIPIENT_FIELDS: (keyof RecipientInput)[] = [
  * their union plus `email` is asserted to be every key of RecipientInput — so
  * a seventh field cannot arrive in neither group and go uncounted by both.
  */
-export const STRUCTURED_ADDRESS_FIELDS: (keyof RecipientInput)[] = [
+export const STRUCTURED_ADDRESS_FIELDS = [
   "addressLine1",
   "addressLine2",
   "city",
   "state",
   "postalCode",
   "country",
-];
+  // `as const satisfies` — the same idiom as REQUIRED_LETTER_ADDRESS_FIELDS
+  // in src/lib/snailmail/letterPayload.ts — so readers like the Snail Mail
+  // inline address editor (SHA-6073) can index StructuredAddress-shaped
+  // objects with these keys: the element type is the six literals, not the
+  // whole `keyof RecipientInput`.
+] as const satisfies readonly (keyof RecipientInput)[];
 
 export const EMPTY_RECIPIENT_INPUT: RecipientInput = {
   email: "",

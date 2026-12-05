@@ -466,9 +466,12 @@ test("the Actions menu carries both directions and the all-eligible link", async
   // The count it carries is the one the confirm screen will re-count.
   assert.equal(await list.countEligibleForReminders(), 2);
 
-  // The #52 placeholder is gone; #54's is still named.
+  // The #52 placeholder is gone, and since SHA-6073 so is #54's: the Snail
+  // Mail action is real, rendered disabled with its reason while Stannp is
+  // unconfigured (this fixture has no key).
   assert.ok(!view.disabledLabels.some((label) => label.includes("GH #52")));
-  assert.ok(view.disabledLabels.some((label) => label.includes("GH #54")));
+  assert.ok(!view.disabledLabels.some((label) => label.includes("GH #54")));
+  assert.ok(view.disabledLabels.some((label) => label.includes("Snail Mail")));
 });
 
 test("all eligible ignores the filter the operator is looking at", async () => {

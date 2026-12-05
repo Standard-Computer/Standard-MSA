@@ -286,6 +286,59 @@ test("the cap bounds POSTS; the overflow is reported, not silently dropped", asy
   assert.equal(await prisma.snailMailLetter.count(), 1, "and nothing was claimed for them");
 });
 
+test("the cap counts CLAIMS that may have cost money: an unknown outcome spends a slot", async () => {
+  // Part B reviewer finding #3, fixed in SHA-6073: a create whose answer
+  // never came back may have been printed and charged, so it must count
+  // toward the cap exactly as a confirmed post does — otherwise a run of
+  // timeouts posts (and pays) past the bound the operator confirmed.
+  const a = await sendFor("a@client.example", "Ann A");
+  const b = await sendFor("b@client.example", "Bob B");
+
+  // The first create HANGS until the real deadline fires (the stannp.ts
+  // header explains why a faked abort would test the wrong branch); the
+  // batch never reaches a second call, so one scripted reply is the script.
+  const calls: string[] = [];
+  const fetchImpl = ((
+    url: string,
+    init: { signal?: AbortSignal },
+  ) => {
+    calls.push(url);
+    return new Promise<never>((_resolve, reject) => {
+      init.signal?.addEventListener(
+        "abort",
+        () => reject(new Error("The operation was aborted.")),
+        { once: true },
+      );
+    });
+  }) as never;
+
+  const result = await batch.runSnailMailBatch([a, b], documentId, TEMPLATE_ID, {
+    test: false,
+    cap: 1,
+    stannp: { fetchImpl, timeoutMs: 25 },
+  });
+
+  assert.equal(result.posted, 0);
+  assert.equal(
+    result.outcomes.filter(
+      (o) => o.disposition.kind === "failed" && o.disposition.failureKind === "unknown",
+    ).length,
+    1,
+  );
+  assert.equal(
+    result.outcomes.filter((o) => o.disposition.kind === "over_cap").length,
+    1,
+    "the unknown outcome spent the only slot — the second recipient is over the cap",
+  );
+  assert.equal(result.capHit, true);
+  assert.equal(calls.length, 1, "nothing past the spent cap reached the network");
+  assert.equal(
+    await prisma.snailMailLetter.count(),
+    1,
+    "exactly the kept unknown claim — no claim was written for the over-cap row",
+  );
+});
+
 // ── Test mode ──────────────────────────────────────────────────────────────
 
 test("a TEST batch posts test letters, creates no send, and writes no SendEvent at all", async () => {

@@ -574,10 +574,16 @@ test("/sends offers Send now on the same form as Copy emails, with no JavaScript
     !walked.disabledLabels.some((label) => label.includes("GH #52")),
     "Enable reminders must not still be rendered disabled",
   );
-  // Snail Mail is the one that is genuinely still to come, and still named.
+  // SHA-6073: the GH #54 placeholder became the real Snail Mail action. On
+  // this fixture Stannp is unconfigured, so it renders DISABLED with the
+  // reason in the markup — visible, disabled, says why.
   assert.ok(
-    walked.disabledLabels.some((label) => label.includes("GH #54")),
-    "letter sending is still to come, and still named",
+    !walked.disabledLabels.some((label) => label.includes("GH #54")),
+    "the Snail Mail placeholder must be gone",
+  );
+  assert.ok(
+    walked.disabledLabels.some((label) => label.includes("Snail Mail")),
+    "unconfigured Snail Mail is rendered disabled, not left out",
   );
 });
 

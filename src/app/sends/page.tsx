@@ -18,6 +18,7 @@ import {
   EMPTY_SEND_LIST_SCOPE,
   SEND_FILTERS,
   SEND_PAGE_SIZE,
+  letterMailed,
   parseSendListQuery,
   parseSendListScope,
   sendListHref,
@@ -61,8 +62,11 @@ import {
   SELECT_PAGE_MARKER,
   SELECTED_ID_PARAM,
   SEND_NOW_PATH,
+  SNAIL_MAIL_PATH,
 } from "@/lib/sends/selectionForm";
 import { isVoidedLink } from "@/lib/sends/superseded";
+import { snailMailActionState } from "@/lib/snailmail/screen";
+import { snailMailConfigured, stannpSettings } from "@/lib/snailmail/settings";
 import { requireOperator } from "@/lib/auth/page";
 import { setReminderMasterAction } from "./reminders/actions";
 
@@ -297,6 +301,8 @@ export default async function SendsPage({
     documents,
     reminders,
     eligibleForReminders,
+    stannpConfigured,
+    stannp,
   ] = await Promise.all([
     subject === "sends" ? loadSendList(requested) : null,
     subject === NO_SEND_SUBJECT ? loadNoSendList(scope) : null,
@@ -315,7 +321,17 @@ export default async function SendsPage({
     // eligible" that honoured the filter would be the second one wearing the
     // third one's label.
     countEligibleForReminders(),
+    // The Snail Mail action's two gates (SHA-6073 / GH #54 Part C): can a
+    // Stannp call be made at all, and is the action offered. Read here so the
+    // menu below renders the action disabled WITH ITS REASON rather than
+    // hidden — the acceptance state on an install with no key.
+    snailMailConfigured(),
+    stannpSettings(),
   ]);
+  const snailMail = snailMailActionState({
+    configured: stannpConfigured,
+    enabled: stannp.enabled,
+  });
 
   // Per subject: the query as APPLIED (page clamped), the rows, and the two
   // numbers the selection controls need. Read off whichever loader ran, so
@@ -843,14 +859,34 @@ export default async function SendsPage({
                       sent and not signed · ignores your filter
                     </span>
                   </Link>
-                  <button
-                    type="button"
-                    disabled
-                    className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
-                    title="Not built yet — this action arrives with GH #54. This card ships the selection it will run on."
-                  >
-                    Send as a letter <span className="text-slate-500">· GH #54</span>
-                  </button>
+                  {/* SHA-6073 / GH #54 Part C: post the selection as paper
+                      letters through Stannp, via its own confirm screen — a
+                      FIFTH destination for this same form. When Stannp is not
+                      configured (no key yet — the expected state until Sean
+                      provides one) or the offer switch is off, the action is
+                      VISIBLE, DISABLED, AND SAYS WHY, in the markup and not
+                      only in a hover title: GH #54's acceptance names that
+                      state, and a tooltip is invisible to a keyboard. */}
+                  {snailMail.offered ? (
+                    <button
+                      type="submit"
+                      formAction={SNAIL_MAIL_PATH}
+                      className="w-full rounded border border-slate-900 px-2 py-1 text-left text-slate-900"
+                      title="Shows what posting the selected sends as paper letters would do — which recipients get a letter, which are skipped and why, and the estimated cost — and posts nothing until you confirm on that screen."
+                    >
+                      Snail Mail…
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full cursor-not-allowed rounded border border-slate-200 px-2 py-1 text-left text-slate-500"
+                      title={snailMail.reason}
+                    >
+                      Snail Mail…
+                      <span className="block text-slate-500">{snailMail.reason}</span>
+                    </button>
+                  )}
                 </div>
               </details>
             </div>
@@ -1024,6 +1060,21 @@ export default async function SendsPage({
                           {delivery.label}
                           {delivery.detail !== null ? (
                             <div className="font-normal text-slate-700">{delivery.detail}</div>
+                          ) : null}
+                          {/* The Letter mailed badge (SHA-6073 / GH #54 § 3)
+                              — the per-row twin of the chip above, off the
+                              SAME predicate, so the two cannot disagree. In
+                              this cell because the question it answers is
+                              this column's — did anything reach them — and
+                              the email states alone would read "Not sent" on
+                              a recipient holding the agreement on paper. */}
+                          {letterMailed(send) ? (
+                            <div
+                              className="font-medium text-slate-700"
+                              title="A live letter Stannp confirmed has been posted for this send. Details — template, status, cost — are on the send's own page. Test letters and unconfirmed outcomes never show this badge."
+                            >
+                              Letter mailed
+                            </div>
                           ) : null}
                         </td>
                         <td

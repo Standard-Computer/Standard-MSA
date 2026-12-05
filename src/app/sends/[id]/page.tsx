@@ -18,6 +18,8 @@ import { outboundsForSend, projectDeliverySignals } from "@/lib/sends/projection
 import { renderSendDocument } from "@/lib/sends/render";
 import { sendById } from "@/lib/sends/sends";
 import { sendUrl } from "@/lib/sends/tokens";
+import { LETTER_UNKNOWN_STATUS } from "@/lib/snailmail/letterStatus";
+import { stannpTemplateMappings } from "@/lib/snailmail/settings";
 import { requireOperator } from "@/lib/auth/page";
 import { resendAction } from "../actions";
 
@@ -54,10 +56,14 @@ export default async function SendDetailPage({
   await projectDeliverySignals(initial);
   const send = (await sendById(sendId)) ?? initial;
 
-  const [emailState, outbounds, rendered] = await Promise.all([
+  const [emailState, outbounds, rendered, templateMappings] = await Promise.all([
     getEmailConfig(),
     outboundsForSend(send),
     renderSendDocument(send),
+    // For naming each letter's template (SHA-6073 / GH #54 § 3). The mapping
+    // can have moved since a letter was posted, so a letter's template is
+    // named by the mapping only when the ids still agree.
+    stannpTemplateMappings(),
   ]);
 
   const url = sendUrl(
@@ -247,6 +253,101 @@ export default async function SendDetailPage({
         <p className="mt-2 text-xs text-slate-500">
           Channel-level outcomes (queued, failed, complained) live here rather than in the
           lifecycle log above — they describe the email, not the agreement.
+        </p>
+      </section>
+
+      {/* ── Letters (SHA-6073 / GH #54 § 3) ──────────────────────────────────
+          Every SnailMailLetter row for this send: live, TEST and
+          unknown-outcome alike. This is deliberately the ONE place test rows
+          and unconfirmed claims are visible — the list's "Letter mailed" chip
+          and badge count neither, and their tooltips promise the rows can be
+          seen here. */}
+      <section className="mt-6 rounded-lg border border-slate-200 p-4">
+        <h2 className="font-medium">Letters</h2>
+        {send.snailMailLetters.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-600">
+            No letter has been created for this send. Letters are posted from the send
+            list&apos;s Actions menu (Snail Mail).
+          </p>
+        ) : (
+          <table className="mt-2 w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-300 text-slate-500">
+                <th className="p-2">Created (UTC)</th>
+                <th className="p-2">Mode</th>
+                <th className="p-2">Template</th>
+                <th className="p-2">Stannp id</th>
+                <th className="p-2">Status</th>
+                <th className="p-2">Cost</th>
+                <th className="p-2">PDF</th>
+              </tr>
+            </thead>
+            <tbody>
+              {send.snailMailLetters.map((letter) => {
+                const mapping = templateMappings.get(letter.documentId);
+                const label =
+                  mapping !== undefined && mapping.stannpTemplateId === letter.stannpTemplateId
+                    ? mapping.label
+                    : null;
+                const unknown = letter.status === LETTER_UNKNOWN_STATUS;
+                return (
+                  <tr key={letter.id} className="border-b border-slate-100 align-top">
+                    <td className="p-2 whitespace-nowrap">
+                      {letter.createdAt.toISOString().replace("T", " ").slice(0, 19)}
+                    </td>
+                    <td className="p-2 whitespace-nowrap">
+                      {letter.testMode ? (
+                        <span
+                          className="text-slate-700"
+                          title="A Stannp test: a sample PDF was generated, nothing was dispatched and nothing was charged. Test letters never count as “Letter mailed”."
+                        >
+                          Test
+                        </span>
+                      ) : (
+                        <span className="font-medium text-slate-900">
+                          Live{letter.liveMailRound !== null && letter.liveMailRound > 1
+                            ? ` · round ${letter.liveMailRound}`
+                            : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2">
+                      #{letter.stannpTemplateId}
+                      {label !== null ? <span className="text-slate-500"> · {label}</span> : null}
+                    </td>
+                    <td className="p-2 whitespace-nowrap">
+                      {letter.stannpLetterId ?? <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className={`p-2 ${unknown ? "font-medium text-amber-700" : ""}`}>
+                      {letter.status}
+                      {letter.lastError ? (
+                        <div className="font-normal text-slate-600">{letter.lastError}</div>
+                      ) : null}
+                    </td>
+                    <td className="p-2 whitespace-nowrap">
+                      {letter.cost !== null ? `$${letter.cost}` : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="p-2 whitespace-nowrap">
+                      {letter.pdfUrl ? (
+                        <a href={letter.pdfUrl} className="text-blue-700" target="_blank" rel="noreferrer">
+                          {letter.testMode ? "Sample PDF" : "PDF"}
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <p className="mt-2 text-xs text-slate-500">
+          Letters are posted through Stannp with this send&apos;s own signing link, so the
+          recipient&apos;s clicks and acceptance keep tracking here. Status is Stannp&apos;s
+          own word, updated by the sweep; an <strong>unknown</strong> status means the create
+          was sent and no answer came back — check Stannp before acting, because the letter
+          may have been posted and charged.
         </p>
       </section>
 

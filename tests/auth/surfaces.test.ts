@@ -131,6 +131,12 @@ test("a literal /sends/<word> screen is not swallowed by /sends/[id]", () => {
   // `/sends/[id]` — the send DETAIL screen. surfaces.ts says this pin is
   // what holds that order, and this line is what makes that true.
   assert.equal(classifyPath("/sends/reminders").pattern, "/sends/reminders");
+  // SHA-6073 / GH #54 Part C's Snail Mail confirm screen — the same hazard a
+  // third time, caught by the SHA-6075 review (blocking 2): measured, with
+  // the `/sends/snail-mail` entry deleted the suite stays green and the
+  // money screen classifies as `/sends/[id]` — the send DETAIL screen. This
+  // pin is what holds the entry and its order.
+  assert.equal(classifyPath("/sends/snail-mail").pattern, "/sends/snail-mail");
   // The confirm screen is three segments, so no `[id]` pattern can swallow
   // it and deleting its entry really does fall to UNMATCHED (which
   // coverage.test.ts does catch). Pinned anyway so the pair is read as one
