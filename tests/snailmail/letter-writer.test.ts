@@ -128,11 +128,13 @@ test("letter-db.ts is the only snailMailLetter.create call site in src/", () => 
   const root = join(process.cwd(), "src");
   const offenders: string[] = [];
   const walk = (dir: string) => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(path);
       } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        // eslint-disable-next-line security/detect-non-literal-fs-filename
         if (readFileSync(path, "utf8").includes("snailMailLetter.create")) {
           offenders.push(relative(process.cwd(), path));
         }
