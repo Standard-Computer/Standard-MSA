@@ -1,0 +1,158 @@
+// Trustworthy client IP (SHA-3068). The login throttle is only as good as
+// the key it counts on, and the whole point of this module is that the key
+// is NOT caller-controlled — so the spoofing attempts are the tests.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  DEFAULT_TRUSTED_PROXY_HOPS,
+  MAX_TRUSTED_PROXY_HOPS,
+  resolveTrustedProxyHops,
+  trustedClientIpFrom,
+  trustedProxyHops,
+} from "../../src/lib/auth/client-ip";
+import { clientIpFrom } from "../../src/lib/visits/visits";
+
+const headersOf =
+  (map: Record<string, string>) =>
+  (name: string): string | null =>
+    map[name] ?? null;
+
+// ── The defect this card exists to close ────────────────────────────────────
+
+test("rotating the leftmost x-forwarded-for hop cannot change the trusted key", () => {
+  // SHA-3068: proxies APPEND, so the leftmost element is whatever the caller
+  // sent. One trusted proxy in front, and the same attacker sending three
+  // different spoofed prefixes must resolve to ONE key every time.
+  const spoofs = ["203.0.113.1", "198.51.100.77", "unknown, 10.9.9.9"];
+  const keys = spoofs.map((spoof) =>
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": `${spoof}, 192.0.2.50` }), 1),
+  );
+  assert.deepEqual(keys, ["192.0.2.50", "192.0.2.50", "192.0.2.50"]);
+
+  // And the contrast that makes the fix necessary: the visitor-log helper
+  // hands back a DIFFERENT value for each of those, which is exactly the
+  // fresh-allowance-per-attempt bug when a throttle is keyed on it.
+  const attributionKeys = new Set(
+    spoofs.map((spoof) =>
+      clientIpFrom(headersOf({ "x-forwarded-for": `${spoof}, 192.0.2.50` })),
+    ),
+  );
+  assert.equal(attributionKeys.size, 3, "clientIpFrom is caller-controlled, by design");
+});
+
+// ── Hop counting ────────────────────────────────────────────────────────────
+
+test("one trusted proxy: the client is the rightmost hop", () => {
+  // Honest request: the proxy appended the client and nothing precedes it.
+  assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50" }), 1), "192.0.2.50");
+  // Spoofed: the proxy still appended the real client, on the right.
+  assert.equal(
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": "10.0.0.1, 192.0.2.50" }), 1),
+    "192.0.2.50",
+  );
+});
+
+test("two trusted proxies: the client is the second hop from the right", () => {
+  // App <- P1 <- P2 <- client. P2 appended the client; P1 appended P2.
+  assert.equal(
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50, 172.16.0.2" }), 2),
+    "192.0.2.50",
+  );
+  // With a spoofed prefix the index still lands on the client.
+  assert.equal(
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": "10.0.0.1, 192.0.2.50, 172.16.0.2" }), 2),
+    "192.0.2.50",
+  );
+});
+
+test("a header with fewer hops than configured is not trusted at all", () => {
+  // Two trusted hops configured but only one recorded: this request did not
+  // traverse them, so believing the single element would mean reading what
+  // the caller supplied. The throttle's global floor takes it instead.
+  assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50" }), 2), null);
+  assert.equal(
+    trustedClientIpFrom(headersOf({ "x-forwarded-for": "192.0.2.50, 172.16.0.2" }), 3),
+    null,
+  );
+});
+
+test("with no trusted proxy, no part of x-forwarded-for is believed", () => {
+  const h = headersOf({ "x-forwarded-for": "192.0.2.50, 172.16.0.2", "x-real-ip": "198.51.100.7" });
+  assert.equal(trustedClientIpFrom(h, 0), null);
+  // A negative or non-integer hop count is a caller bug; fail closed.
+  assert.equal(trustedClientIpFrom(h, -1), null);
+  assert.equal(trustedClientIpFrom(h, 1.5), null);
+});
+
+test("missing or empty headers are not trusted", () => {
+  assert.equal(trustedClientIpFrom(headersOf({}), 1), null);
+  assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": "" }), 1), null);
+  assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": "   " }), 1), null);
+  // Only separators: nothing survives the filter, so there is no hop to read.
+  assert.equal(trustedClientIpFrom(headersOf({ "x-forwarded-for": " , , " }), 1), null);
+});
+
+test("x-real-ip stands in for a single trusted hop, and only one", () => {
+  const h = headersOf({ "x-real-ip": "198.51.100.7" });
+  assert.equal(trustedClientIpFrom(h, 1), "198.51.100.7");
+  // At two hops the nearest proxy's peer is the INNER proxy, not the client:
+  // keying on it would drop every caller into one bucket.
+  assert.equal(trustedClientIpFrom(h, 2), null);
+  // x-forwarded-for wins when present, so a stale x-real-ip cannot override
+  // the hop arithmetic.
+  assert.equal(
+    trustedClientIpFrom(
+      headersOf({ "x-forwarded-for": "10.0.0.1, 192.0.2.50", "x-real-ip": "198.51.100.7" }),
+      1,
+    ),
+    "192.0.2.50",
+  );
+});
+
+test("an over-long hop value is clamped, so the key cannot be padded", () => {
+  const long = "a".repeat(300);
+  const got = trustedClientIpFrom(headersOf({ "x-forwarded-for": `10.0.0.1, ${long}` }), 1);
+  assert.equal(got?.length, 64);
+});
+
+// ── Configuration ───────────────────────────────────────────────────────────
+
+test("TRUSTED_PROXY_HOPS defaults to trusting nothing", () => {
+  assert.deepEqual(resolveTrustedProxyHops({}), {
+    hops: DEFAULT_TRUSTED_PROXY_HOPS,
+    valid: true,
+  });
+  assert.equal(DEFAULT_TRUSTED_PROXY_HOPS, 0, "the default must be fail-closed");
+  assert.deepEqual(resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: "  " }), { hops: 0, valid: true });
+});
+
+test("a whole-number hop count inside the range is accepted", () => {
+  assert.deepEqual(resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: "1" }), { hops: 1, valid: true });
+  assert.deepEqual(resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: " 2 " }), { hops: 2, valid: true });
+  assert.deepEqual(resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: "0" }), { hops: 0, valid: true });
+  assert.deepEqual(resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: String(MAX_TRUSTED_PROXY_HOPS) }), {
+    hops: MAX_TRUSTED_PROXY_HOPS,
+    valid: true,
+  });
+});
+
+test("a malformed hop count falls back to trusting nothing, with a reason", () => {
+  // "1abc" is the one that matters: parseInt would read 1 and silently trust
+  // a hop, so this resolver uses Number() and rejects the whole value.
+  for (const raw of ["1abc", "abc", "1.5", "-1", String(MAX_TRUSTED_PROXY_HOPS + 1), "1e3", "NaN"]) {
+    const got = resolveTrustedProxyHops({ TRUSTED_PROXY_HOPS: raw });
+    assert.equal(got.hops, DEFAULT_TRUSTED_PROXY_HOPS, `${raw} must not trust a hop`);
+    assert.equal(got.valid, false, `${raw} must be reported invalid`);
+    assert.ok(
+      got.valid === false && got.reason.includes("TRUSTED_PROXY_HOPS"),
+      `${raw} must name the variable in its reason`,
+    );
+  }
+});
+
+test("trustedProxyHops reads the env it is handed", () => {
+  assert.equal(trustedProxyHops({ TRUSTED_PROXY_HOPS: "2" }), 2);
+  assert.equal(trustedProxyHops({}), DEFAULT_TRUSTED_PROXY_HOPS);
+});

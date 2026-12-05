@@ -1,0 +1,147 @@
+// Trustworthy client IP for security decisions (SHA-3068).
+//
+// `clientIpFrom` (src/lib/visits/visits.ts) takes the LEFTMOST
+// x-forwarded-for element. That is the right answer for the visitor log —
+// best-effort attribution of an anonymous page view — and the wrong answer
+// for a rate limit, because proxies APPEND: the leftmost element is whatever
+// the caller sent, so an attacker rotating the header gets a fresh allowance
+// per attempt and defeats the login throttle entirely.
+//
+// The fix is to count hops from the RIGHT. The entry a trusted proxy wrote
+// is the only part of the header the caller could not choose, so the client
+// address is the one the OUTERMOST trusted proxy recorded — and how many
+// trusted proxies there are is a fact about the operator's deployment, not
+// something the request can tell us. Hence TRUSTED_PROXY_HOPS.
+//
+// It FAILS CLOSED, the same posture as ./config.ts: anything we cannot prove
+// a trusted proxy wrote resolves to `null`, which ./throttle.ts counts
+// against a global floor instead of a per-caller bucket. An unset variable
+// therefore yields a throttle that is shared and blunt, never one that is
+// silently bypassable.
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * Trusted reverse proxies between the public internet and this process.
+ *
+ * 0 (the default) means "the app is reached directly, so x-forwarded-for is
+ * entirely caller-supplied and none of it may be believed". 1 is the common
+ * self-host: one Caddy/nginx/Traefik in front, or Cloudflare alone.
+ */
+export const DEFAULT_TRUSTED_PROXY_HOPS = 0;
+
+/**
+ * Ceiling on the configured hop count. Not a security bound — a larger value
+ * only makes MORE requests unattributable (see `trustedClientIpFrom`) — just
+ * a guard so a typo cannot produce a nonsense configuration we then report.
+ */
+export const MAX_TRUSTED_PROXY_HOPS = 16;
+
+/** Longest address string we keep, matching `clientIpFrom`'s own clamp. */
+const MAX_IP_LENGTH = 64;
+
+export type TrustedProxyConfig =
+  | { hops: number; valid: true }
+  | { hops: number; valid: false; reason: string };
+
+/**
+ * Pure resolution of TRUSTED_PROXY_HOPS from env.
+ *
+ * An unparseable or out-of-range value resolves to the DEFAULT — trust
+ * nothing — and carries the reason, so a misconfiguration degrades to the
+ * blunt-but-safe throttle rather than to an unprotected one. Callers that
+ * only want the number can use `trustedProxyHops()`.
+ */
+export function resolveTrustedProxyHops(env: Env): TrustedProxyConfig {
+  const raw = env.TRUSTED_PROXY_HOPS;
+  if (raw === undefined || raw.trim() === "") {
+    return { hops: DEFAULT_TRUSTED_PROXY_HOPS, valid: true };
+  }
+  const text = raw.trim();
+  // Deliberately strict: Number("1abc") is NaN but parseInt("1abc") is 1, and
+  // quietly reading a truncated hop count out of a typo is how a throttle
+  // ends up trusting one hop too few.
+  const parsed = Number(text);
+  if (!Number.isInteger(parsed)) {
+    return {
+      hops: DEFAULT_TRUSTED_PROXY_HOPS,
+      valid: false,
+      reason:
+        `TRUSTED_PROXY_HOPS is "${text}", which is not a whole number, so no ` +
+        "x-forwarded-for hop is trusted and login failures are counted " +
+        "against one shared global floor. Set it to the number of reverse " +
+        "proxies in front of this instance (1 for a single Caddy/nginx).",
+    };
+  }
+  if (parsed < 0 || parsed > MAX_TRUSTED_PROXY_HOPS) {
+    return {
+      hops: DEFAULT_TRUSTED_PROXY_HOPS,
+      valid: false,
+      reason:
+        `TRUSTED_PROXY_HOPS is ${parsed}, outside 0..${MAX_TRUSTED_PROXY_HOPS}, so no ` +
+        "x-forwarded-for hop is trusted and login failures are counted " +
+        "against one shared global floor.",
+    };
+  }
+  return { hops: parsed, valid: true };
+}
+
+/** The live hop count for this process. */
+export function trustedProxyHops(env: Env = process.env): number {
+  return resolveTrustedProxyHops(env).hops;
+}
+
+/**
+ * Headers → the client address a trusted proxy vouched for, or `null`.
+ *
+ * With `hops` trusted proxies in front, the rightmost `hops` entries of
+ * x-forwarded-for are the ones those proxies appended, and the client is the
+ * `hops`-th element counted from the right. Worked through for one proxy P1
+ * and a client C:
+ *
+ *   honest    "C"             → n=1, hops=1 → index 0 → C
+ *   spoofed   "spoof, C"      → n=2, hops=1 → index 1 → C   (spoof ignored)
+ *
+ * and for two proxies, where P2 is the one the client reaches:
+ *
+ *   honest    "C, P2"         → n=2, hops=2 → index 0 → C
+ *   spoofed   "spoof, C, P2"  → n=3, hops=2 → index 1 → C
+ *
+ * The caller can prepend as many entries as it likes and only ever pushes
+ * its own true address further left; it cannot move the index.
+ *
+ * Returns `null` — not trustworthy, caller must fall back to a global
+ * counter — when `hops` is 0, when the header is missing, or when it carries
+ * FEWER than `hops` entries. That last case is the misconfiguration or
+ * proxy-bypass case: believing a short header would mean reading an element
+ * the caller supplied.
+ */
+export function trustedClientIpFrom(
+  get: (name: string) => string | null,
+  hops: number,
+): string | null {
+  if (!Number.isInteger(hops) || hops < 1) return null;
+
+  const xff = get("x-forwarded-for");
+  if (xff !== null && xff.trim() !== "") {
+    const parts = xff
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part !== "");
+    // Fewer hops recorded than configured: this request did not traverse the
+    // proxies we trust, so nothing in the header is vouched for.
+    if (parts.length < hops) return null;
+    const candidate = parts[parts.length - hops];
+    return candidate ? candidate.slice(0, MAX_IP_LENGTH) : null;
+  }
+
+  // x-real-ip is a single value the NEAREST proxy overwrites, so it names
+  // that proxy's own peer. That is the client only when there is exactly one
+  // trusted hop; with two or more it names the inner proxy, and keying a
+  // throttle on it would put every caller in one bucket.
+  if (hops === 1) {
+    const real = get("x-real-ip");
+    if (real !== null && real.trim() !== "") return real.trim().slice(0, MAX_IP_LENGTH);
+  }
+  return null;
+}

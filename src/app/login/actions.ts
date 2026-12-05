@@ -11,6 +11,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { trustedClientIpFrom, trustedProxyHops } from "@/lib/auth/client-ip";
 import { secureCookies } from "@/lib/auth/config";
 import {
   gateSessionSecret,
@@ -21,7 +22,6 @@ import {
 import { mintSession, OPERATOR_COOKIE, SESSION_TTL_SECONDS } from "@/lib/auth/session";
 import { safeRedirectTarget } from "@/lib/auth/surfaces";
 import { clearFailedLogins, noteFailedLogin, throttleRemainingMs } from "@/lib/auth/throttle";
-import { clientIpFrom } from "@/lib/visits/visits";
 
 /** The error codes the login screen knows how to render. */
 export type LoginError =
@@ -54,7 +54,11 @@ export async function loginAction(formData: FormData): Promise<void> {
   if (typeof password !== "string" || password === "") back(target, "missing");
 
   const requestHeaders = await headers();
-  const ip = clientIpFrom((name) => requestHeaders.get(name));
+  // NOT clientIpFrom: that helper returns the leftmost x-forwarded-for hop,
+  // which the caller supplies, so rotating the header defeated the throttle
+  // (SHA-3068). `null` here means "no trusted proxy vouched for this
+  // address", and the throttle counts those against its global floor.
+  const ip = trustedClientIpFrom((name) => requestHeaders.get(name), trustedProxyHops());
 
   // Checked before the comparison, so a locked-out client gets no further
   // signal — and costs no further work — per attempt.

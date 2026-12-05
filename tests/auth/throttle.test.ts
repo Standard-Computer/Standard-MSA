@@ -4,6 +4,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
+import { trustedClientIpFrom } from "../../src/lib/auth/client-ip";
 import {
   clearFailedLogins,
   FAILURE_WINDOW_MS,
@@ -12,6 +13,7 @@ import {
   LOCKOUT_MS,
   lockoutRemainingMs,
   MAX_FAILURES,
+  MAX_GLOBAL_FAILURES,
   MAX_TRACKED_CLIENTS,
   noteFailedLogin,
   recordFailure,
@@ -95,9 +97,93 @@ test("a successful sign-in forgets the failures before it", () => {
   assert.equal(noteFailedLogin("10.0.0.1", NOW), 0, "count restarted from zero");
 });
 
-test("attempts with no attributable IP are still counted, in one shared bucket", () => {
-  for (let i = 0; i < MAX_FAILURES; i++) noteFailedLogin(null, NOW);
+test("attempts with no attributable IP are counted against the global floor", () => {
+  // SHA-3068: `null` means no trusted proxy named this caller, so it shares
+  // the floor rather than a per-client bucket. The floor is LOOSER than
+  // MAX_FAILURES on purpose — a shared bucket is a lockout anyone can trip,
+  // so an operator's handful of typos must not reach it.
+  assert.ok(MAX_GLOBAL_FAILURES > MAX_FAILURES, "the floor must be looser than the per-IP limit");
+  for (let i = 0; i < MAX_GLOBAL_FAILURES - 1; i++) {
+    noteFailedLogin(null, NOW);
+    assert.equal(throttleRemainingMs(null, NOW), 0, `floor failure ${i + 1} must not lock`);
+  }
+  assert.equal(noteFailedLogin(null, NOW), LOCKOUT_MS, "the MAX_GLOBAL_FAILURES-th locks");
   assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS);
+});
+
+test("the floor still bites an attacker who rotates x-forwarded-for with no proxy", () => {
+  // The no-proxy deployment: every hop is caller-supplied, so every attempt
+  // resolves to `null` no matter what header is sent. Before SHA-3068 this
+  // was the ONLY bucket and it locked at 5; the point now is that rotation
+  // buys nothing — the attempts all land in the same place and are capped.
+  for (let i = 0; i < MAX_GLOBAL_FAILURES; i++) {
+    const ip = trustedClientIpFrom(
+      (name) => (name === "x-forwarded-for" ? `203.0.113.${i % 256}` : null),
+      0,
+    );
+    assert.equal(ip, null, "no trusted hop, so nothing is attributable");
+    noteFailedLogin(ip, NOW);
+  }
+  assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS, "rotation bought no extra allowance");
+});
+
+test("an attacker rotating x-forwarded-for behind a trusted proxy is locked out", () => {
+  // The defect end to end. One trusted proxy appends the real client, so
+  // every rotated prefix resolves to the SAME key and MAX_FAILURES bites.
+  for (let i = 0; i < MAX_FAILURES; i++) {
+    const ip = trustedClientIpFrom(
+      (name) => (name === "x-forwarded-for" ? `10.0.0.${i}, 192.0.2.50` : null),
+      1,
+    );
+    assert.equal(ip, "192.0.2.50");
+    noteFailedLogin(ip, NOW);
+  }
+  assert.equal(throttleRemainingMs("192.0.2.50", NOW), LOCKOUT_MS);
+});
+
+test("a burst of unattributable guesses cannot lock out a named operator", () => {
+  // The floor's cost is that it is shared, so it must not be reachable as a
+  // denial of service against a caller the proxy DOES name.
+  for (let i = 0; i < MAX_GLOBAL_FAILURES * 2; i++) noteFailedLogin(null, NOW);
+  assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS, "the floor is locked");
+  assert.equal(throttleRemainingMs("192.0.2.50", NOW), 0, "a trusted caller is unaffected");
+});
+
+test("the floor counts attributable failures too, so spreading addresses cannot evade it", () => {
+  // A per-IP bucket cannot see a spread of real addresses; the floor can.
+  for (let i = 0; i < MAX_GLOBAL_FAILURES; i++) noteFailedLogin(`192.0.2.${i % 256}`, NOW);
+  assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS, "the spread reached the floor");
+});
+
+test("the floor lapses with its own window, like any other bucket", () => {
+  for (let i = 0; i < MAX_GLOBAL_FAILURES; i++) noteFailedLogin(null, NOW);
+  assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS);
+  const later = NOW + LOCKOUT_MS + FAILURE_WINDOW_MS + 1;
+  assert.equal(throttleRemainingMs(null, later), 0, "the lockout ran out");
+  // And the count restarts rather than resuming near the limit.
+  assert.equal(noteFailedLogin(null, later), 0, "pruned back to a fresh window");
+});
+
+test("a successful sign-in clears the floor as well as the client", () => {
+  // Reaching this requires the password, so it is not a reset an attacker
+  // can trigger — and an operator who just proved they hold it should not
+  // stay subject to a shared lockout they have just disproved.
+  for (let i = 0; i < MAX_GLOBAL_FAILURES; i++) noteFailedLogin(null, NOW);
+  assert.equal(throttleRemainingMs(null, NOW), LOCKOUT_MS);
+  clearFailedLogins(null);
+  assert.equal(throttleRemainingMs(null, NOW), 0);
+});
+
+test("recordFailure takes the limit it should count against", () => {
+  // The floor and a client share the folding rules and differ only here.
+  let state = FRESH;
+  for (let i = 0; i < MAX_FAILURES; i++) state = recordFailure(state, NOW, MAX_GLOBAL_FAILURES);
+  assert.equal(lockoutRemainingMs(state, NOW), 0, "MAX_FAILURES is not the floor's limit");
+  assert.equal(recordFailure(FRESH, NOW, 1).lockedUntil, NOW + LOCKOUT_MS);
+  // Default stays the per-client limit, which is every caller but the floor.
+  let perClient = FRESH;
+  for (let i = 0; i < MAX_FAILURES; i++) perClient = recordFailure(perClient, NOW);
+  assert.equal(lockoutRemainingMs(perClient, NOW), LOCKOUT_MS);
 });
 
 test("a flood of fresh clients cannot evict a real operator's lockout", () => {
