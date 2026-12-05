@@ -274,7 +274,11 @@ async function seed(fixture: Fixture): Promise<number> {
         sendId: send.id,
         documentId: msaDocId,
         stannpTemplateId: 4242,
-        stannpLetterId: fixture.letter === "live" ? "987654" : null,
+        // A TEST letter carries a Stannp id too — createLetter returns one
+        // for a sample run — so the id alone must never read as "mailed".
+        // Only the unknown-outcome claim has none.
+        stannpLetterId:
+          fixture.letter === "live" ? "987654" : fixture.letter === "test" ? "555555" : null,
         status: fixture.letter === "live" ? "received" : fixture.letter === "test" ? "test" : "unknown",
         testMode: fixture.letter === "test",
         liveMailRound: fixture.letter === "test" ? null : 1,
