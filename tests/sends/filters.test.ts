@@ -78,6 +78,7 @@ test("the reminder chips are exclusive and exhaustive over one column", () => {
     events: [{ type: "sent" }],
     acceptance: null,
     documentVersion: { document: { retiredAt: null } },
+    snailMailLetters: [],
   };
   const enabled = { ...base, reminderEnabledAt: new Date("2026-12-01T00:00:00Z") };
   const disabled = { ...base, reminderEnabledAt: null };
@@ -415,9 +416,13 @@ test("every delivery state has a label", () => {
 
 // ── Source ──────────────────────────────────────────────────────────────────
 
-test("Source reads Operator, API, or an em dash for a send that predates the column", () => {
+test("Source reads Operator, API, Snail mail, or an em dash for a send that predates the column", () => {
   assert.equal(sendOriginLabel("operator"), "Operator");
   assert.equal(sendOriginLabel("api"), "API");
+  // SHA-6061 / GH #54: the send the Snail Mail action mints so a letter can
+  // carry a live link — a third door, kept distinguishable for the same
+  // reason the first two were split.
+  assert.equal(sendOriginLabel("snail-mail"), "Snail mail");
   // NULL is "not recorded", NOT "operator": nothing backfilled it, because a
   // send row is acceptance evidence and a guessed provenance would be a fact
   // nobody observed.
@@ -426,5 +431,5 @@ test("Source reads Operator, API, or an em dash for a send that predates the col
   // A value nobody recognises is shown as itself, matching sendStatusLabel:
   // something an operator can see is something they can report.
   assert.equal(sendOriginLabel("import"), "Import");
-  assert.deepEqual([...SEND_ORIGINS], ["operator", "api"]);
+  assert.deepEqual([...SEND_ORIGINS], ["operator", "api", "snail-mail"]);
 });

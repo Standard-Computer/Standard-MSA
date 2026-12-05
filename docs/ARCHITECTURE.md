@@ -304,8 +304,9 @@ shell, so **the nav is not a file any more**:
   credential has to be used, not merely checked, so it is stored encrypted
   instead (§ Stored credentials). `CRON_SECRET` and the webhook signing
   secrets have not moved and remain env-only.
-- **Cron:** four routes — `GET /api/cron/email`, `/api/cron/webhooks`,
-  `/api/cron/reminders` (SHA-5898) and `/api/cron/liveness` — each guarded by
+- **Cron:** five routes — `GET /api/cron/email`, `/api/cron/webhooks`,
+  `/api/cron/reminders` (SHA-5898), `/api/cron/snail-mail` (SHA-6061: the
+  Stannp letter status sweep) and `/api/cron/liveness` — each guarded by
   the one shared `cronGuard()` in `src/lib/cron/guard.ts`: 503 when
   `CRON_SECRET` is unset, constant-time bearer comparison, 401 otherwise.
   `/api/cron/liveness` additionally accepts `?secret=` for the crontab form

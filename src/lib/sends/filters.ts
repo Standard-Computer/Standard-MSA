@@ -62,6 +62,12 @@ export type FilterableSend = {
    * header's rule still holds — nothing is read off `Send.status`.
    */
   reminderEnabledAt: Date | null;
+  /**
+   * This send's letters (SHA-6061 / GH #54 § B7), the two fields the
+   * letter predicates read. Loaded by SEND_INCLUDE like every relation
+   * here, so a predicate still costs no query.
+   */
+  snailMailLetters: readonly { testMode: boolean; stannpLetterId: string | null }[];
 };
 
 /**
@@ -84,6 +90,7 @@ export type SendFilterContext = {
 export const SEND_FILTER_KEYS = [
   "notSent",
   "sent",
+  "letterMailed",
   "deliveryFailed",
   "notOpened",
   "notClicked",
@@ -117,6 +124,31 @@ const hasAnyEvent = (send: FilterableSend, types: readonly string[]): boolean =>
 const SENT_IN_SQL: Prisma.SendWhereInput = { events: { some: { type: "sent" } } };
 
 /**
+ * A letter was mailed for this send (SHA-6061 / GH #54 § B7): a LIVE row
+ * Stannp confirmed, i.e. testMode false AND a Stannp id. Deliberately
+ * narrow in both directions:
+ *   - test rows never count — they dispatch nothing and charge nothing;
+ *   - an unknown-outcome claim (live, no id) never counts — "Letter
+ *     mailed" must not assert a letter nobody can show exists. Such a send
+ *     stays in "Not sent", whose tooltip has always promised rows with an
+ *     attempt in flight and whose actions re-check before sending — and
+ *     what a bulk action over it would send is an EMAIL, which is fine
+ *     either way; the double-LETTER guard is the unique index, not a chip.
+ */
+const letterMailed = (send: FilterableSend): boolean =>
+  send.snailMailLetters.some((letter) => !letter.testMode && letter.stannpLetterId !== null);
+
+/** The SQL twin of `letterMailed`, shared by the three chips that read it. */
+const LETTER_MAILED_SOME: Prisma.SnailMailLetterWhereInput = {
+  testMode: false,
+  stannpLetterId: { not: null },
+};
+
+const LETTER_MAILED_IN_SQL: Prisma.SendWhereInput = {
+  snailMailLetters: { some: LETTER_MAILED_SOME },
+};
+
+/**
  * Every filter, in display order.
  *
  * Ordered "did it go out" → "did they read it" → "did they sign", because
@@ -137,16 +169,30 @@ export const SEND_FILTERS: readonly SendFilter[] = [
     // chip, and a description that implied "nothing has been tried" would
     // invite it to re-send a row with an attempt pending.
     tooltip:
-      "No \"sent\" event has ever been recorded for this send: it exists with its unique link, and nobody has been told about it. This is where a send created over the API with \"deliver\": false lands — and, deliberately, also where mail still QUEUED for its first attempt and mail whose delivery FAILED before any attempt succeeded land, because neither of those reached the recipient either. The Delivery column is what tells the three apart (\"Not sent\", \"Queued\", \"Delivery failed\"), so a row here may have an attempt already in flight: anything acting over this set must re-check that before sending.",
-    predicate: (send) => !hasEvent(send, "sent"),
-    where: () => ({ events: { none: { type: "sent" } } }),
+      "No \"sent\" event has ever been recorded for this send AND no letter has been mailed for it: it exists with its unique link, and nobody has been told about it. A posted letter counts as sent here (GH #54) — the recipient HAS been told, just on paper. This is where a send created over the API with \"deliver\": false lands — and, deliberately, also where mail still QUEUED for its first attempt and mail whose delivery FAILED before any attempt succeeded land, because neither of those reached the recipient either. The Delivery column is what tells the three apart (\"Not sent\", \"Queued\", \"Delivery failed\"), so a row here may have an attempt already in flight: anything acting over this set must re-check that before sending.",
+    predicate: (send) => !hasEvent(send, "sent") && !letterMailed(send),
+    where: () => ({
+      AND: [
+        { events: { none: { type: "sent" } } },
+        { snailMailLetters: { none: LETTER_MAILED_SOME } },
+      ],
+    }),
   },
   {
     key: "sent",
     label: "Sent",
-    tooltip: "An email has gone out for this send at least once.",
-    predicate: (send) => hasEvent(send, "sent"),
-    where: () => SENT_IN_SQL,
+    tooltip:
+      "An email has gone out for this send at least once, or a letter has been mailed for it. The two chips stay exact complements: every send is in \"Sent\" or in \"Not sent\", never both, never neither.",
+    predicate: (send) => hasEvent(send, "sent") || letterMailed(send),
+    where: () => ({ OR: [SENT_IN_SQL, LETTER_MAILED_IN_SQL] }),
+  },
+  {
+    key: "letterMailed",
+    label: "Letter mailed",
+    tooltip:
+      "A letter has been posted for this send through Stannp — a live letter Stannp confirmed, counted from the letter records. Test letters never count: they dispatch nothing and charge nothing. A create whose outcome is unknown (\"check Stannp\") does not count either, because this chip must not assert a letter nobody can show exists — those rows stay visible on the send itself.",
+    predicate: (send) => letterMailed(send),
+    where: () => LETTER_MAILED_IN_SQL,
   },
   {
     key: "deliveryFailed",
@@ -323,6 +369,10 @@ export const EMPTY_SEND_LIST_QUERY: SendListQuery = {
 const FILTER_PARAM_POLARITY: Record<string, { onTrue: SendFilterKey | null; onFalse: SendFilterKey | null }> = {
   notSent: { onTrue: "notSent", onFalse: "sent" },
   sent: { onTrue: "sent", onFalse: "notSent" },
+  // One polarity only, like `deliveryFailed`: "every send with no letter"
+  // is not one of Sean's chips, so it has no predicate and no SQL fragment
+  // the cross-check test could verify.
+  letterMailed: { onTrue: "letterMailed", onFalse: null },
   deliveryFailed: { onTrue: "deliveryFailed", onFalse: null },
   notOpened: { onTrue: "notOpened", onFalse: null },
   opened: { onTrue: null, onFalse: "notOpened" },

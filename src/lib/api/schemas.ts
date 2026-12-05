@@ -218,10 +218,13 @@ export const SendSchema = z.object({
     .nullable()
     .describe(
       "Which door created this send: \"operator\" for the /sends/new screen, \"api\" for " +
-        "POST /sends. Null means NOT RECORDED — a send created before this field existed — " +
-        "and is deliberately not read as \"operator\": no backfill ran, because a send is " +
-        "acceptance evidence and a guessed provenance on one would be a fact nobody " +
-        "observed. Add-only and read-only; set at creation and never changed.",
+        "POST /sends, \"snail-mail\" for a send the Snail Mail action minted so a letter " +
+        "could carry a live link (the recipient's earlier send was superseded, or they " +
+        "had never been sent this agreement). Null means NOT RECORDED — a send created " +
+        "before this field existed — and is deliberately not read as \"operator\": no " +
+        "backfill ran, because a send is acceptance evidence and a guessed provenance on " +
+        "one would be a fact nobody observed. Add-only and read-only; set at creation " +
+        "and never changed.",
     ),
   document: z.object({ slug: z.string(), title: z.string(), version: z.int() }),
   contact: ContactSchema,

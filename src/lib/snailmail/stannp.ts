@@ -94,6 +94,30 @@ const LETTER = z.object({
   cost: z.unknown().optional(),
 });
 
+/**
+ * Stannp's `cost`, narrowed to a STRING, or undefined when it sent nothing
+ * usable (SHA-6061 / GH #54 § B6).
+ *
+ * Kept `z.unknown()` in the schema ON PURPOSE: `createLetter` maps a parse
+ * failure to the `unknown` outcome, and a letter that WAS posted must never
+ * read as "unknown outcome, check Stannp" because the cost field changed
+ * shape. So the narrowing is tolerant and happens here, after the letter
+ * itself parsed.
+ *
+ * A number is stringified via String(), which renders the JSON literal
+ * Stannp sent (JSON.parse("1.15") round-trips to "1.15") — the one float
+ * this path cannot avoid is the one JSON.parse already made, and nothing
+ * downstream does arithmetic on anything but the string (see ./cost.ts).
+ * Anything else — an object, an empty string — is NOT a cost and resolves to
+ * undefined rather than to "0": a missing cost renders "per Stannp pricing",
+ * never a free letter.
+ */
+function costString(raw: unknown): string | undefined {
+  if (typeof raw === "string") return raw.trim() === "" ? undefined : raw.trim();
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  return undefined;
+}
+
 /** One template as this app uses it: a stable id and something to show a human. */
 export interface StannpTemplate {
   readonly id: string;
@@ -108,6 +132,13 @@ export interface StannpLetter {
   /** The sample PDF URL Stannp returns in test mode. Absent on a live letter. */
   readonly pdfUrl?: string;
   readonly status?: string;
+  /**
+   * Stannp's quoted cost, VERBATIM as a decimal string (SHA-6061 / GH #54
+   * § B6). Never a float: this is a charge an operator reconciles against an
+   * invoice, and it is summed as strings in ./cost.ts. Absent when Stannp
+   * sent none — which renders as "per Stannp pricing", never as 0.
+   */
+  readonly cost?: string;
 }
 
 /**
@@ -513,12 +544,14 @@ export async function createLetter(
     // read the receipt. Same reasoning as above: unknown, not failed.
     return { ok: false, kind: "unknown", message: STANNP_UNKNOWN_OUTCOME_MESSAGE };
   }
+  const cost = costString(parsed.data.cost);
   return {
     ok: true,
     value: {
       id: parsed.data.id,
       ...(parsed.data.pdf === undefined ? {} : { pdfUrl: parsed.data.pdf }),
       ...(parsed.data.status === undefined ? {} : { status: parsed.data.status }),
+      ...(cost === undefined ? {} : { cost }),
     },
   };
 }
@@ -548,12 +581,14 @@ export async function getLetter(
       message: redact(`Stannp returned a letter record this app cannot read.`, resolved.key),
     };
   }
+  const cost = costString(parsed.data.cost);
   return {
     ok: true,
     value: {
       id: parsed.data.id,
       ...(parsed.data.pdf === undefined ? {} : { pdfUrl: parsed.data.pdf }),
       ...(parsed.data.status === undefined ? {} : { status: parsed.data.status }),
+      ...(cost === undefined ? {} : { cost }),
     },
   };
 }

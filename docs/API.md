@@ -372,6 +372,11 @@ of them as its nearest neighbour would record something false:
 
 Letters posted in **test mode** write no event and fire no webhook at all.
 
+The two letter events also carry a NARROWER payload than every other send
+event: `{ "event": "send.letter_created", "occurredAt": "…", "send": { "id": 7 },
+"letter": { "stannpLetterId": "…", "status": "…", "templateId": 4242 } }` —
+ids and status only. A recipient's postal address never rides a webhook.
+
 Each delivery is a POST with the JSON payload
 `{ "event": "send.accepted", "occurredAt": "…", "send": { … } }` and
 headers:

@@ -108,15 +108,17 @@ test("register() starts one timer, and a SECOND call does not start another", as
 
 // ── A real tick ────────────────────────────────────────────────────────────
 
-test("the three jobs are the three the cron routes call, by name", () => {
-  assert.deepEqual([...jobsMod.JOB_NAMES], ["email", "webhooks", "reminders"]);
+test("the scheduler's jobs are the ones the cron routes call, by name", () => {
+  // "snail-mail" joined in SHA-6061 / GH #54 Part B: the letter status
+  // sweep, with GET /api/cron/snail-mail as its external door.
+  assert.deepEqual([...jobsMod.JOB_NAMES], ["email", "webhooks", "reminders", "snail-mail"]);
   assert.deepEqual(
     jobsMod.schedulerJobs().map((job) => job.name),
-    ["email", "webhooks", "reminders"],
+    ["email", "webhooks", "reminders", "snail-mail"],
   );
 });
 
-test("a real tick runs all three jobs and PERSISTS last-ran where the operator reads it", async () => {
+test("a real tick runs every job and PERSISTS last-ran where the operator reads it", async () => {
   assert.deepEqual(
     await stateMod.schedulerState(),
     stateMod.SCHEDULER_STATE_DEFAULTS,
@@ -132,7 +134,7 @@ test("a real tick runs all three jobs and PERSISTS last-ran where the operator r
   assert.equal(outcome.outcome, "ok", `jobs: ${JSON.stringify(outcome.jobs)}`);
   assert.deepEqual(
     outcome.jobs.map((job) => job.name),
-    ["email", "webhooks", "reminders"],
+    ["email", "webhooks", "reminders", "snail-mail"],
   );
 
   const persisted = await stateMod.schedulerState();
@@ -145,6 +147,7 @@ test("a real tick runs all three jobs and PERSISTS last-ran where the operator r
   assert.match(persisted.lastDetail ?? "", /email /);
   assert.match(persisted.lastDetail ?? "", /webhooks /);
   assert.match(persisted.lastDetail ?? "", /reminders /);
+  assert.match(persisted.lastDetail ?? "", /snail-mail /);
   // The reminder sweep ran with the policy OFF (nothing has enabled it), so
   // it halted having written nothing — the safe default this whole lane
   // depends on.

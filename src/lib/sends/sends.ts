@@ -34,6 +34,9 @@ const SEND_INCLUDE = {
   acceptance: true,
   events: { orderBy: { occurredAt: "asc" } },
   documentVersion: { include: { document: true } },
+  // SHA-6061 / GH #54 § B7: the letter chips' predicates read these, and a
+  // FilterableSend must cost no query — same contract as every include here.
+  snailMailLetters: { orderBy: { createdAt: "asc" } },
 } satisfies Prisma.SendInclude;
 
 export type SendWithTrail = Prisma.SendGetPayload<{ include: typeof SEND_INCLUDE }>;
@@ -93,8 +96,10 @@ export async function appendSendEvent(
   }
 
   // Row writes only (SHA-2960): queue `send.<type>` for any webhook
-  // subscriptions; the network happens later in the delivery sweep.
-  await enqueueSendEventWebhooks(sendId, input.type, db);
+  // subscriptions; the network happens later in the delivery sweep. The
+  // meta rides along for the letter events, whose payload is ids-only
+  // (SHA-6061 — see LETTER_EVENT_TYPES in webhooks.ts).
+  await enqueueSendEventWebhooks(sendId, input.type, db, input.meta ?? {});
 }
 
 /**
