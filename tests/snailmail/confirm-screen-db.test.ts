@@ -79,6 +79,7 @@ let selectionForm: typeof import("../../src/lib/sends/selectionForm");
 let sends: typeof import("../../src/lib/sends/sends");
 let sendsPage: typeof import("../../src/app/sends/page");
 let confirmPage: typeof import("../../src/app/sends/snail-mail/page");
+let detailPage: typeof import("../../src/app/sends/[id]/page");
 let actions: typeof import("../../src/app/sends/snail-mail/actions");
 
 interface Element {
@@ -192,6 +193,7 @@ before(async () => {
   sends = await import("../../src/lib/sends/sends");
   sendsPage = await import("../../src/app/sends/page");
   confirmPage = await import("../../src/app/sends/snail-mail/page");
+  detailPage = await import("../../src/app/sends/[id]/page");
   actions = await import("../../src/app/sends/snail-mail/actions");
   const { mintSession } = await import("../../src/lib/auth/session");
   sessionCookie = await mintSession(OPERATOR_PASSWORD);
@@ -675,6 +677,51 @@ test("preview letter: one test row for the chosen recipient; a send outside the 
   ]);
   assert.equal(succeeded(refused), false);
   assert.equal(await prisma.snailMailLetter.count(), 1, "the refusal wrote nothing");
+});
+
+// ── The send detail's Letters block (C6) ────────────────────────────────────
+
+test("/sends/{id}: live, TEST and unknown letters are all visible — this is their one screen", async () => {
+  await configureSnailMail();
+  const sendId = await sendFor(mailable("ready@client.example", "Red Dy"));
+  const shared = { sendId, documentId, stannpTemplateId: TEMPLATE_ID };
+  await prisma.snailMailLetter.create({
+    data: { ...shared, status: "received", stannpLetterId: "555001", testMode: false, liveMailRound: 1, cost: "1.15" },
+  });
+  await prisma.snailMailLetter.create({
+    data: {
+      ...shared,
+      status: "test",
+      stannpLetterId: "555002",
+      testMode: true,
+      liveMailRound: null,
+      pdfUrl: "https://stannp.example/sample.pdf",
+    },
+  });
+  await prisma.snailMailLetter.create({
+    data: {
+      ...shared,
+      status: "unknown",
+      testMode: false,
+      liveMailRound: 2,
+      lastError: "Unknown outcome — check Stannp.",
+    },
+  });
+
+  const { elements, text } = walk(
+    await detailPage.default({
+      params: Promise.resolve({ id: String(sendId) }),
+      searchParams: Promise.resolve({}),
+    }),
+  );
+
+  assert.ok(text.includes("555001"), "the live letter's Stannp id is shown");
+  assert.ok(text.includes("$1.15"), "and its cost");
+  assert.ok(text.includes("555002"), "the TEST letter stays visible here");
+  assert.ok(text.includes("Sample PDF"), "with its sample PDF link");
+  assert.ok(text.includes("unknown"), "the unknown-outcome claim stays visible here");
+  assert.ok(text.includes("MSA letter"), "the template is named via the mapping");
+  assert.ok(!allProps(elements).includes(FAKE_KEY), "the key reaches no React prop");
 });
 
 // ── The inline address editor (C5) ──────────────────────────────────────────
