@@ -18,6 +18,17 @@ services:
       # one-click deploy uses — so compose must be able to express it.
       # A value set here still wins over one set at /setup.
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
+      # Trusted reverse proxies in front of this container (SHA-3068). The
+      # login throttle counts X-Forwarded-For hops from the RIGHT, past the
+      # ones your proxies wrote, because the leftmost entry is caller-supplied
+      # and rotating it would buy a fresh allowance per guess.
+      #
+      # Default 0 suits this file as written — port 3000 published straight to
+      # the host, no proxy, so no hop is believable and unattributable
+      # failures go to one shared global floor. Put a Caddy/nginx/Traefik in
+      # front and set this to 1 (or the real number if chained), which is what
+      # moves guessers onto per-caller buckets instead of yours.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
     volumes:
       - msa-data:/app/data
     ports:

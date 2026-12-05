@@ -121,6 +121,45 @@ Changing the password — by either route — invalidates every open session.
 The `/legal` site and recipients' own `/msa/<token>` links are unaffected by
 any of this; they are public by design.
 
+#### Login throttle — set `TRUSTED_PROXY_HOPS`
+
+One shared password means the login form is a guessing target, so failed
+sign-ins are counted: a client that fails 5 times inside 15 minutes then
+waits 15 minutes. Counting needs to know *who* is guessing, and that is the
+one thing a request cannot be trusted to say about itself.
+
+`X-Forwarded-For` is a list each proxy **appends** to, so its leftmost entry
+is whatever the caller sent — an attacker sending a different value every
+time would earn a fresh allowance every time. The app therefore counts hops
+from the **right**, past the entries your own proxies wrote, and you tell it
+how many that is:
+
+```
+TRUSTED_PROXY_HOPS=1    # one reverse proxy: Caddy, nginx, Traefik, or
+                        # Cloudflare on its own
+TRUSTED_PROXY_HOPS=2    # two chained: Cloudflare in front of your own nginx
+TRUSTED_PROXY_HOPS=0    # the default — reached directly, believe nothing
+```
+
+Count the proxies that terminate the connection, not DNS records or
+load-balancer members within the same hop.
+
+**Why it is worth getting right.** A wrong value is never *bypassable* — the
+app refuses to read a hop it cannot prove a trusted proxy wrote. It is
+*blunt*. An attempt that cannot be attributed to a trusted hop is counted
+against one **shared global floor** (50 failures in 15 minutes) instead of
+against the caller, and a shared counter is a lockout any visitor can trip:
+with `TRUSTED_PROXY_HOPS=0` an attacker can burn the floor and keep you out
+of your own instance for 15 minutes at a time. Setting the real number puts
+guessers on their own buckets and leaves yours alone. The floor stays on as
+a backstop against a spread of addresses, and it never gates a caller a
+trusted proxy has named.
+
+A malformed value (`1abc`, `-1`, `1.5`) is treated as `0` rather than
+guessed at. The throttle lives in process memory, so restarting the
+container resets it — and the 12-character password minimum, not the
+throttle, is what actually makes guessing hopeless.
+
 ### Put your MSA (and HIPAA BAA) into it
 
 A fresh install has **zero documents** — `/legal` is empty and there is
@@ -277,6 +316,7 @@ the repo. The ones that matter:
 | --- | --- |
 | `APP_BASE_URL` | The public URL of this install. Baked into MSA links, the embed, and tracking URLs — set it before sending anything. On an `https://` value the operator session cookie is marked `Secure`, so set it on any install reachable over TLS. |
 | `OPERATOR_PASSWORD` | Operator sign-in, 12+ characters. Optional: leave it unset and set the password on the first-boot `/setup` screen instead (above). |
+| `TRUSTED_PROXY_HOPS` | How many trusted reverse proxies sit in front of this app (default 0). What makes the login throttle count per caller instead of against one shared floor — see "Login throttle" above. Set it to 1 behind a single Caddy/nginx/Cloudflare. |
 | `DATABASE_URL` | Leave as the compose default (`file:/app/data/standard-msa.db`). Required — the container refuses to start without it. |
 | `EMAIL_PROVIDER` / `EMAIL_FROM` + provider keys | Mail delivery; see below. |
 | `CRON_SECRET` | Long random string guarding the scheduled-job endpoints. |

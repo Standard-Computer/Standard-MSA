@@ -150,7 +150,22 @@ Railway's reference variable so it tracks the generated domain.
 Everything else in `.env.example` is optional and belongs in the app's own
 Settings screens or in variables the operator adds later: email provider keys,
 `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `VISIT_IP_HASH_SALT`,
-`API_RATE_LIMIT_PER_MINUTE`, `DISABLE_INTERNAL_SCHEDULER`.
+`API_RATE_LIMIT_PER_MINUTE`, `DISABLE_INTERNAL_SCHEDULER`,
+`TRUSTED_PROXY_HOPS`.
+
+`TRUSTED_PROXY_HOPS` deserves a deploying operator's attention even though it
+is optional (SHA-3068). Railway's edge terminates TLS and appends to
+`X-Forwarded-For`, so a plain Railway deploy with nothing else in front is
+**one** trusted hop, and `TRUSTED_PROXY_HOPS=1` is what lets the login
+throttle count failures per caller. Left at the default `0` the throttle
+still works but is blunt: unattributable failures share one global floor,
+which an attacker can trip to lock the operator out for 15 minutes at a time
+(docs/SELF-HOSTING.md § "Login throttle"). It is deliberately **not** in the
+template, because the right number depends on what the operator puts in
+front — Cloudflare proxying a Railway domain makes it 2 — and baking in `1`
+would be wrong for them in the direction that matters. Confirm the number
+against your own chain before relying on it; too high only costs
+attribution, never safety.
 
 `DISABLE_INTERNAL_SCHEDULER` is deliberately **not** in the template: unset is
 the correct value for a one-click deploy, and setting it would switch off the
