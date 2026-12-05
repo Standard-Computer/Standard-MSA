@@ -150,7 +150,37 @@ Railway's reference variable so it tracks the generated domain.
 Everything else in `.env.example` is optional and belongs in the app's own
 Settings screens or in variables the operator adds later: email provider keys,
 `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `VISIT_IP_HASH_SALT`,
-`API_RATE_LIMIT_PER_MINUTE`, `DISABLE_INTERNAL_SCHEDULER`.
+`API_RATE_LIMIT_PER_MINUTE`, `DISABLE_INTERNAL_SCHEDULER`,
+`TRUSTED_PROXY_HOPS`.
+
+`TRUSTED_PROXY_HOPS` deserves a deploying operator's attention even though it
+is optional (SHA-3068). Railway's edge terminates TLS and appends to
+`X-Forwarded-For`, so a plain Railway deploy with nothing else in front is
+**one** trusted hop, and `TRUSTED_PROXY_HOPS=1` is what lets the login
+throttle count failures per caller. Left at the default `0` the throttle
+still works but is blunt: unattributable failures share one global floor,
+which an attacker can trip to lock the operator out for 15 minutes at a time
+(docs/SELF-HOSTING.md § "Login throttle"). It is deliberately **not** in the
+template, because the right number depends on what the operator puts in
+front — Cloudflare proxying a Railway domain makes it 2 — and baking in `1`
+would be wrong for them in the direction that matters. Confirm the number
+against your own chain before relying on it, and if you are unsure, **count
+low**: too low is blunt but safe, while **too high is a bypass** — the app
+then reads an entry the *caller* wrote instead of one Railway's edge wrote,
+and the caller pads the header to reach it. That matters here specifically
+because the generated `*.up.railway.app` hostname normally keeps answering
+after a Cloudflare-proxied custom domain is attached, so that route is still
+**one** hop: a `2` set for the Cloudflare path is an open bypass on the
+Railway one (docs/SELF-HOSTING.md § "Login throttle").
+
+`1` is safe to set on Railway for a reason worth naming: the Railway edge is
+the **only** ingress — the service is not otherwise addressable, so there is
+no path that reaches the app without traversing that hop. That is exactly the
+precondition any non-zero value depends on, and it is the part a self-hoster
+has to arrange by hand (docs/SELF-HOSTING.md § "Login throttle"). If you put
+something of your own in front of Railway, the number goes up by one and the
+precondition still holds; if you ever expose the service by another route,
+it does not.
 
 `DISABLE_INTERNAL_SCHEDULER` is deliberately **not** in the template: unset is
 the correct value for a one-click deploy, and setting it would switch off the

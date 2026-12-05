@@ -16,7 +16,23 @@ import { VISIT_MAX_PING_SECONDS, VISIT_MAX_TOTAL_SECONDS } from "./constants";
 //     raw IP. Retention is `visitRetentionDays` with a purge job; the
 //     self-hosting MSP owns the GDPR/CCPA obligation for what they keep.
 
-/** Headers → best-effort client IP. First hop of x-forwarded-for wins. */
+/**
+ * Headers → best-effort client IP. First hop of x-forwarded-for wins.
+ *
+ * ATTRIBUTION ONLY — never a security decision (SHA-3068). Proxies APPEND to
+ * x-forwarded-for, so the first hop is whatever the caller put there: this
+ * value is caller-controlled and freely rotatable. That is fine for the
+ * visitor log and the API request log, which record what a caller claimed
+ * and are read by a human. It is NOT fine for anything that has to be
+ * unforgeable — a rate limit, a throttle, a lockout, an allow-list. SHA-3068
+ * exists because the login throttle was keyed on this function, so setting
+ * one header defeated it.
+ *
+ * If you need an address you can count against, use `trustedClientIpFrom`
+ * from @/lib/auth/client-ip: it counts hops from the right against the
+ * operator's configured TRUSTED_PROXY_HOPS and answers `null` when nothing
+ * vouched for the caller.
+ */
 export function clientIpFrom(get: (name: string) => string | null): string | null {
   const xff = get("x-forwarded-for");
   if (xff) {

@@ -121,6 +121,80 @@ Changing the password — by either route — invalidates every open session.
 The `/legal` site and recipients' own `/msa/<token>` links are unaffected by
 any of this; they are public by design.
 
+#### Login throttle — set `TRUSTED_PROXY_HOPS`
+
+One shared password means the login form is a guessing target, so failed
+sign-ins are counted: a client that fails 5 times inside 15 minutes then
+waits 15 minutes. Counting needs to know *who* is guessing, and that is the
+one thing a request cannot be trusted to say about itself.
+
+`X-Forwarded-For` is a list each proxy **appends** to, so its leftmost entry
+is whatever the caller sent — an attacker sending a different value every
+time would earn a fresh allowance every time. The app therefore counts hops
+from the **right**, past the entries your own proxies wrote, and you tell it
+how many that is:
+
+```
+TRUSTED_PROXY_HOPS=1    # one reverse proxy: Caddy, nginx, Traefik, or
+                        # Cloudflare on its own
+TRUSTED_PROXY_HOPS=2    # two chained: Cloudflare in front of your own nginx
+TRUSTED_PROXY_HOPS=0    # the default — reached directly, believe nothing
+```
+
+Count the proxies that terminate the connection, not DNS records or
+load-balancer members within the same hop.
+
+**The precondition the whole control rests on.** Once `TRUSTED_PROXY_HOPS` is
+above `0`, **the app must not be reachable except through those proxies.** A
+caller that connects to the app directly writes the entire header itself, so
+it can send exactly `TRUSTED_PROXY_HOPS` entries and the app will believe the
+one it picks — which hands back the rotate-the-header bypass this setting
+exists to close. Raising the number is not a workaround: the caller simply
+pads the header out to match. So bind the app to localhost or a private
+network and let only your proxy reach it. The `docker-compose.yml` in this
+repo publishes `3000:3000` on every host interface, which is fine at the
+default `0` and **not** fine once you set `1` — switch the mapping to
+`"127.0.0.1:3000:3000"` when you put a proxy in front. If port 3000 stays
+publicly reachable, leave `TRUSTED_PROXY_HOPS=0`: blunt and shared beats
+bypassable.
+
+**Why the number is worth getting right — and which way to err.** The two
+directions of a wrong value are *not* symmetric.
+
+*Too low is safe but blunt.* The entry the app reads is still one your own
+proxies wrote, so a caller cannot move it. The cost is that callers share a
+bucket: an attempt that cannot be attributed to a trusted hop is counted
+against one **shared global floor** (50 failures in 15 minutes) instead of
+against the caller, and a shared counter is a lockout any visitor can trip —
+with `TRUSTED_PROXY_HOPS=0` an attacker can burn the floor and keep you out
+of your own instance for 15 minutes at a time. Setting the real number puts
+guessers on their own buckets and leaves yours alone. The floor stays on as
+a backstop against a spread of addresses, and it never gates a caller a
+trusted proxy has named.
+
+*Too high is a bypass* — this is the direction that costs you safety, not
+just precision. Count one hop more than you actually have and the entry the
+app reads is no longer one your proxies wrote but one the **caller** wrote,
+and the caller only has to pad the header to reach it. That hands back the
+rotate-the-header bypass this setting exists to close, and unlike the
+precondition above it needs no direct access to the app at all — it works
+straight through your honest proxy. Measured against a single proxy with
+`TRUSTED_PROXY_HOPS=2`, 25 rotated header values earned 25 separate
+allowances.
+
+**So if you are unsure, count low.** In particular, `2` is right only if two
+proxies really do terminate the connection in sequence. If you set `2` for
+"Cloudflare in front of nginx" while your origin is still reachable under
+its own name, or you later grey-cloud the record, that route is one hop and
+your `2` is an open bypass on it.
+
+Anything that is not plain decimal digits (`1abc`, `-1`, `1.5`, and also
+`0x10`, `1e1`, `+1`) is treated as `0` rather than guessed at — the
+alternative is a typo resolving *above* your real chain, which by the above
+is the unsafe direction. The throttle lives in process memory, so restarting the
+container resets it — and the 12-character password minimum, not the
+throttle, is what actually makes guessing hopeless.
+
 ### Put your MSA (and HIPAA BAA) into it
 
 A fresh install has **zero documents** — `/legal` is empty and there is
@@ -277,6 +351,7 @@ the repo. The ones that matter:
 | --- | --- |
 | `APP_BASE_URL` | The public URL of this install. Baked into MSA links, the embed, and tracking URLs — set it before sending anything. On an `https://` value the operator session cookie is marked `Secure`, so set it on any install reachable over TLS. |
 | `OPERATOR_PASSWORD` | Operator sign-in, 12+ characters. Optional: leave it unset and set the password on the first-boot `/setup` screen instead (above). |
+| `TRUSTED_PROXY_HOPS` | How many trusted reverse proxies sit in front of this app (default 0). What makes the login throttle count per caller instead of against one shared floor — see "Login throttle" above. Set it to 1 behind a single Caddy/nginx/Cloudflare. |
 | `DATABASE_URL` | Leave as the compose default (`file:/app/data/standard-msa.db`). Required — the container refuses to start without it. |
 | `EMAIL_PROVIDER` / `EMAIL_FROM` + provider keys | Mail delivery; see below. |
 | `CRON_SECRET` | Long random string guarding the scheduled-job endpoints. |
